@@ -2,6 +2,10 @@
 name = "bdd-hello-world"
 version = "0.1.0"
 edition = "2024"
+description = "Rust-based BDD framework for network test automation"
+license = "MIT"
+repository = "https://github.com/slieberth/rust-network-bdd"
+readme = "README.md"
 
 [dependencies]
 regex = "1.13.2"
