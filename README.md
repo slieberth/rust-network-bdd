@@ -1,5 +1,7 @@
 # Rust Network BDD
 
+[![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
+
 A Rust-based Behavior-Driven Development (BDD) framework
 for network test automation.
 
