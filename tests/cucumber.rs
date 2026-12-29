@@ -5,6 +5,8 @@ use bdd_hello_world::adaptors::local_shell::{
     ShellOutput,
 };
 
+use bdd_hello_world::analyzers::textfsm::TextFsmRecord;
+
 mod steps;
 mod reporting;
 
@@ -14,7 +16,9 @@ pub struct TestWorld {
     greeting: String,
     local_shell: Option<LocalShellAdaptor>,
     shell_output: Option<ShellOutput>,
+    textfsm_records: Option<Vec<TextFsmRecord>>,
 }
+
 
 #[given(expr = "my name is {string}")]
 async fn set_name(

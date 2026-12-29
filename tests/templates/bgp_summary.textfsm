@@ -1,0 +1,6 @@
+Value Required NEIGHBOR (\S+)
+Value Required AS (\d+)
+Value Required STATE (\S+)
+
+Start
+  ^${NEIGHBOR}\s+${AS}\s+${STATE} -> Record
