@@ -1,0 +1,16 @@
+{
+  "neighbors": [
+    {
+      "peer": "192.0.2.1",
+      "asn": 65002,
+      "state": "Established",
+      "prefixes": 150
+    },
+    {
+      "peer": "192.0.2.2",
+      "asn": 65003,
+      "state": "Idle",
+      "prefixes": 0
+    }
+  ]
+}

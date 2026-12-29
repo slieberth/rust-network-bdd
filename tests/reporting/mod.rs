@@ -69,11 +69,38 @@ pub fn prepare_allure_attachments(
                                 .as_str()
                                 .unwrap_or_default();
 
-                            let is_cli_step =
-                                name.starts_with("I execute command ");
+                            let text_attachment =
+                                if name.starts_with("I execute command ") {
+                                    Some("CLI Output")
 
-                            let is_textfsm_step =
-                                name.starts_with("I parse stdout using TextFSM");
+                                } else if name == "the TextFSM results should satisfy" {
+                                    Some("TextFSM Validation Results")
+
+                                } else if name == "the JSONPath results should satisfy" {
+                                    Some("JSONPath Validation Results")
+
+                                } else {
+                                    None
+                                };
+
+                            let json_attachment =
+                                if name.starts_with("I parse stdout using TextFSM") {
+                                    Some((
+                                        "TEXTFSM_JSON_BEGIN\n",
+                                        "\nTEXTFSM_JSON_END",
+                                        "TextFSM Result",
+                                    ))
+
+                                } else if name == "I parse stdout as JSON" {
+                                    Some((
+                                        "JSON_BEGIN\n",
+                                        "\nJSON_END",
+                                        "JSON Result",
+                                    ))
+
+                                } else {
+                                    None
+                                };
 
                             if let Some(embeddings) =
                                 step["embeddings"].as_array_mut()
@@ -85,17 +112,23 @@ pub fn prepare_allure_attachments(
                                         continue;
                                     }
 
-                                    if is_cli_step {
+                                    if let Some(attachment_name) =
+                                        text_attachment
+                                    {
                                         embedding["mime_type"] =
                                             json!("text/plain");
 
                                         embedding["name"] =
-                                            json!("CLI Output");
+                                            json!(attachment_name);
 
                                         count += 1;
+
+                                        continue;
                                     }
 
-                                    if is_textfsm_step {
+                                    if let Some((begin, end, attachment_name)) =
+                                        json_attachment
+                                    {
                                         let encoded = embedding["data"]
                                             .as_str()
                                             .ok_or("Missing attachment data")?;
@@ -106,14 +139,10 @@ pub fn prepare_allure_attachments(
                                             )?;
 
                                         if let Some((_, rest)) =
-                                            decoded.split_once(
-                                                "TEXTFSM_JSON_BEGIN\n"
-                                            )
+                                            decoded.split_once(begin)
                                         {
                                             if let Some((payload, _)) =
-                                                rest.split_once(
-                                                    "\nTEXTFSM_JSON_END"
-                                                )
+                                                rest.split_once(end)
                                             {
                                                 let parsed: Value =
                                                     serde_json::from_str(payload)?;
@@ -134,7 +163,7 @@ pub fn prepare_allure_attachments(
                                                     json!("application/json");
 
                                                 embedding["name"] =
-                                                    json!("TextFSM Result");
+                                                    json!(attachment_name);
 
                                                 count += 1;
                                             }

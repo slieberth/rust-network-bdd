@@ -17,6 +17,7 @@ pub struct TestWorld {
     local_shell: Option<LocalShellAdaptor>,
     shell_output: Option<ShellOutput>,
     textfsm_records: Option<Vec<TextFsmRecord>>,
+    json_document: Option<serde_json::Value>,
 }
 
 
