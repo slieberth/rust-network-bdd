@@ -6,6 +6,7 @@ use bdd_hello_world::adaptors::local_shell::{
 };
 
 use bdd_hello_world::analyzers::textfsm::TextFsmRecord;
+use bdd_hello_world::adaptors::ssh::SshAdaptor;
 
 mod steps;
 mod reporting;
@@ -15,6 +16,7 @@ pub struct TestWorld {
     name: String,
     greeting: String,
     local_shell: Option<LocalShellAdaptor>,
+    ssh: Option<SshAdaptor>,
     shell_output: Option<ShellOutput>,
     textfsm_records: Option<Vec<TextFsmRecord>>,
     json_document: Option<serde_json::Value>,
@@ -53,6 +55,12 @@ async fn main() {
 
     let file = fs::File::create(report_file).unwrap();
 
+    let feature_path = if matches!(std::env::var("BDD_SSH_LIVE").as_deref(), Ok("1")) {
+        "tests/live_features"
+    } else {
+        "tests/features"
+    };
+
     let result = TestWorld::cucumber()
         .init_tracing()
         .with_writer(
@@ -63,7 +71,7 @@ async fn main() {
                 )
                 .normalized()
         )
-        .run("tests/features")
+        .run(feature_path)
         .await;
 
     let failed =

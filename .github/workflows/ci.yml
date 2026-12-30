@@ -39,8 +39,26 @@ jobs:
       - name: Install Node.js dependencies
         run: npm ci
 
+      # Temporary branch-only dependency resolution; remove once Cargo.lock is committed.
+      - name: Resolve SSH dependency lockfile
+        run: |
+          cargo metadata --format-version 1 > /dev/null
+          echo "LOCKFILE_BEGIN"
+          base64 -w 120 Cargo.lock
+          echo "LOCKFILE_END"
+
+      - name: Upload resolved lockfile
+        uses: actions/upload-artifact@v7
+        with:
+          name: resolved-cargo-lock
+          path: Cargo.lock
+          retention-days: 7
+
       - name: Build Rust project
         run: cargo build --locked
+
+      - name: Run library unit tests
+        run: cargo test --locked --lib
 
       - name: Run Cucumber tests
         run: cargo test --locked --test cucumber

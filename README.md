@@ -15,6 +15,7 @@ interactive Allure reporting.
 - Parameterized test scenarios
 - Modular adaptor architecture
 - LocalShell adaptor
+- Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live qualification pending)
 - Regular expression analyzer
 - Interactive Allure reporting
 - Inline CLI output attachments
@@ -76,6 +77,39 @@ Execute selected scenarios using tags:
 cargo test --test cucumber -- --tags "@regex"
 ```
 
+## SSH live tests
+
+The SSH adaptor uses the Rust API (SessionManager, Hybrid completion, verified
+echo, bounded session cleanup). Each command opens its own authenticated PTY.
+Persistent sessions, additional vendor profiles and the YAML host dictionary
+are follow-up work. No automatic privilege change or pager handling is enabled.
+
+Live features are deliberately outside the default Cucumber test directory.
+They require a dedicated authorized unencrypted lab key and independently
+verified host fingerprint. Do not commit keys, passwords or sensitive output.
+The existing stdout-based analyzers and Allure attachments are reused: use
+only non-sensitive read-only commands in this initial lab suite. PTY output
+is normalized CLI payload; stderr is not independently available and exit
+code is `None` (never infer it from prompt detection).
+
+Example for the existing Zebra-RS loopback lab on the Ubuntu VM:
+
+```bash
+export BDD_SSH_HOST=127.0.0.1
+export BDD_SSH_PORT=2222
+export BDD_SSH_USERNAME=tester
+export BDD_SSH_KEY="$HOME/.ssh/bdd_lab_ed25519"
+export BDD_SSH_FINGERPRINT="$(sudo docker exec zebra-ssh-lab \
+  ssh-keygen -lf /etc/ssh/hostkeys/ssh_host_ed25519_key.pub | awk '{print $2}')"
+
+BDD_SSH_LIVE=1 cargo test --locked --test cucumber -- --tags @zebra
+```
+
+For Ubuntu/OpenSSH, set the corresponding port, authorized user and trusted
+host fingerprint, then use `--tags @linux`. Set `BDD_SSH_LIVE=1` only for
+these live tests. The default `cargo test --locked --test cucumber` remains
+offline. Run `cargo test --locked --lib` for local adapter validation tests.
+
 ## Allure Reporting
 
 Generate the report:
@@ -107,13 +141,13 @@ The Allure report provides:
 - [x] RegEx analyzer
 - [x] Allure reporting
 - [x] Inline CLI attachments
-- [ ] TextFSM analyzer
+- [x] TextFSM analyzer
 - [ ] MiniJinja macro processing
-- [ ] SSH adaptor
+- [ ] SSH adaptor — initial implementation, pending lab qualification
 - [ ] YAML host dictionary
 - [ ] Structured JSON result model
 - [ ] Web user interface
-- [ ] GitHub Actions integration
+- [x] GitHub Actions integration
 
 ## Project Status
 
