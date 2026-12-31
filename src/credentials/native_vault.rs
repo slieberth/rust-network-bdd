@@ -129,7 +129,7 @@ impl VaultrsBackend {
             proxy: None,
         };
         let client = VaultClient {
-            http: rustify::clients::reqwest::Client::new(settings.address.as_str(), http),
+            http: rustify::clients::reqwest::Client::new(settings.address.as_str().trim_end_matches('/'), http),
             middle: EndpointMiddleware {
                 token: settings.token.clone(), version: "v1".into(),
                 wrap: None, namespace: settings.namespace.clone(),

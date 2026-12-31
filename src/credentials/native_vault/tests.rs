@@ -96,7 +96,14 @@ async fn native_read_uses_kv2_endpoint_and_token_and_resolves_credentials() {
     assert_eq!(username, "fixture-user");
     assert!(matches!(auth, super::super::SshAuthentication::Password(p) if p.as_str() == "fixture-password"));
     let request = server.await.unwrap();
-    assert!(request.starts_with("GET /v1/secret/data/network/zebra-rs HTTP/1.1\r\n"));
+    // Rustify can append an empty query when no secret version is selected.
+    let mut line = request.lines().next().unwrap().split_whitespace();
+    assert_eq!(line.next(), Some("GET"));
+    let target = line.next().unwrap();
+    let (path, query) = target.split_once('?').unwrap_or((target, ""));
+    assert_eq!(path, "/v1/secret/data/network/zebra-rs", "unexpected fixture request target: {target}");
+    assert!(query.is_empty(), "expected latest secret version");
+    assert_eq!(line.next(), Some("HTTP/1.1"));
     assert!(request.to_ascii_lowercase().contains("\r\nx-vault-token: fixture-token\r\n"));
 }
 
