@@ -2,6 +2,8 @@
 mod model;
 mod resolver;
 mod yaml;
+mod rest;
+pub use rest::{RestAuthRef, RestEndpoint, RestInventory};
 
 pub use model::{Adaptor, CredentialRef, Platform, ResolvedHost};
 

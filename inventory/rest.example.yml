@@ -1,0 +1,19 @@
+# Fictional endpoints; make an ignored copy named rest.local.yml for real tests.
+endpoints:
+  lab-api:
+    base_url: http://127.0.0.1:8000
+    allow_http: true
+    timeout_seconds: 10
+    auth:
+      type: none
+  netbox:
+    base_url: https://netbox.example
+    auth:
+      type: bearer-env
+      token_env: BDD_NETBOX_TOKEN
+  basic-api:
+    base_url: https://api.example
+    auth:
+      type: basic-vault
+      mount: secret
+      path: network/api

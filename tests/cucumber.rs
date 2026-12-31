@@ -10,6 +10,8 @@ use bdd_hello_world::adaptors::ssh::{SshAdaptor, PersistentSshSession};
 
 use bdd_hello_world::inventory::{Inventory, ResolvedHost};
 
+use bdd_hello_world::{adaptors::rest::{RestAdaptor, RestRequest, RestResponse}, inventory::RestInventory};
+
 mod steps;
 mod reporting;
 
@@ -25,6 +27,10 @@ pub struct TestWorld {
     json_document: Option<serde_json::Value>,
     inventory: Option<Inventory>,
     inventory_host: Option<ResolvedHost>,
+    rest_inventory: Option<RestInventory>,
+    rest: Option<RestAdaptor>,
+    rest_request: Option<RestRequest>,
+    rest_response: Option<RestResponse>,
 }
 
 
@@ -60,7 +66,12 @@ async fn main() {
 
     let file = fs::File::create(report_file).unwrap();
 
-    let feature_path = if matches!(std::env::var("BDD_SSH_LIVE").as_deref(), Ok("1")) {
+    let rest_live = matches!(std::env::var("BDD_REST_LIVE").as_deref(), Ok("1"));
+    let ssh_live = matches!(std::env::var("BDD_SSH_LIVE").as_deref(), Ok("1"));
+    assert!(!(rest_live && ssh_live), "Select either REST or SSH live features");
+    let feature_path = if rest_live {
+        "tests/rest_live_features"
+    } else if ssh_live {
         if matches!(std::env::var("BDD_SSH_CLEANUP_FAILURE").as_deref(), Ok("1")) {
             "tests/cleanup_failure_features"
         } else {

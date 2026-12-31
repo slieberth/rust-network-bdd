@@ -73,6 +73,9 @@ pub fn prepare_allure_attachments(
                                 if name.starts_with("I execute command ") {
                                     Some("CLI Output")
 
+                                } else if name.starts_with("I send a ") && name.contains(" request to ") {
+                                    Some("HTTP Request / Response")
+
                                 } else if name == "the TextFSM results should satisfy" {
                                     Some("TextFSM Validation Results")
 
