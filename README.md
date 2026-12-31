@@ -1,4 +1,4 @@
-# Rust Network BDD
+# Rust Network BDD — v0.2.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -15,8 +15,9 @@ interactive Allure reporting.
 - Parameterized test scenarios
 - Modular adaptor architecture
 - LocalShell adaptor
-- Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live qualification pending)
-- Regular expression analyzer
+- Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
+- Regular expression, TextFSM and JSONPath analyzers
+- Generic and data-table-driven validation
 - Interactive Allure reporting
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
@@ -143,7 +144,10 @@ The Allure report provides:
 - [x] Inline CLI attachments
 - [x] TextFSM analyzer
 - [ ] MiniJinja macro processing
-- [ ] SSH adaptor — initial implementation, pending lab qualification
+- [x] Data table driven validation
+- [x] JSONPath analyzer
+- [x] SSH adaptor (one authenticated session per command)
+- [ ] Persistent SSH sessions
 - [ ] YAML host dictionary
 - [ ] Structured JSON result model
 - [ ] Web user interface
@@ -151,10 +155,15 @@ The Allure report provides:
 
 ## Project Status
 
-Early development and proof of concept.
+Release 0.2.0 includes the initial native SSH adaptor. Qualification:
+GitHub Actions locked build, 3 library tests, 17 offline scenarios (69 steps);
+Ubuntu ARM64 lab regression and live tests with Zebra-RS (1 scenario, 4 steps)
+and Ubuntu/OpenSSH (1 scenario, 3 steps), reported on 2026-12-31.
+Allure attachments were generated for both live tests.
 
-The project explores the use of Rust and Behavior-Driven
-Development for modular network test automation.
+The interactive PTY does not expose a reliable per-command POSIX exit status.
+Persistent SSH sessions, YAML host configuration, additional vendor profiles
+and HTTP REST remain follow-up work.
 
 ## Author
 
