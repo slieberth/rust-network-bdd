@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.6.0
+# Rust Network BDD — v0.7.0 (development)
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -15,6 +15,7 @@ interactive Allure reporting.
 - Parameterized test scenarios
 - Modular adaptor architecture
 - LocalShell adaptor
+- Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
@@ -334,6 +335,88 @@ The example credentials in tests are fictitious. The native client tests
 use a mock HTTP server bound only to loopback; the explicit ignored live
 test is not part of CI. No real Vault or SSH server is required for CI.
 
+## Native HTTP / REST adaptor (v0.7.0)
+
+The native reqwest adaptor reuses the existing async Rust stack. HTTP is not
+a CLI transport: the typed response contains a status code, headers and a
+UTF-8 body, including non-2xx responses. No shell command or external curl
+process is used. Supported methods: GET, POST, PUT, PATCH, DELETE, HEAD, OPTIONS.
+
+REST endpoints use a separate strictly validated named YAML inventory to
+preserve the existing SSH inventory contract. See
+[inventory/rest.example.yml](inventory/rest.example.yml); copy it to
+`inventory/rest.local.yml` (ignored by Git). The endpoint base URL must be an
+origin only, with no userinfo, query or fragment. Request paths must begin with
+a single slash and stay on the selected origin. Defaults: 10 second request
+timeout, at most 5 seconds to connect, 1 MiB request and response body limits,
+no proxies, no automatic redirects or application-level retries. TLS
+verification is mandatory for HTTPS; optionally provide a PEM CA bundle
+via `ca_cert` (replaces default roots). HTTP is disabled unless
+`allow_http: true` is set. Authenticated HTTP is limited to literal loopback
+IPs; use verified HTTPS for real credentials. Remote lab HTTP is permitted
+only with the endpoint's `type: none` authentication. Never place secrets
+in request URLs, headers or bodies of cleartext requests.
+
+Select exactly one auth type per endpoint:
+- `none`: no credentials.
+- `basic-env`: username_env and password_env name environment variables.
+- `bearer-env`: token_env names an environment variable.
+- `basic-vault`: mount and path refer to Vault KV v2 username/password.
+  Reuses the existing Vault provider, including token or AppRole mode.
+  No implicit credential fallback. Vault bearer tokens and arbitrary secret
+  fields are follow-up work.
+
+No passwords/tokens in YAML, feature files, command lines or logs.
+Credential strings held by the adaptor are zeroized; transport and environment
+copies are outside that guarantee. Allure HTTP attachments contain method,
+status and byte counts, never the request URL, raw headers or bodies.
+The Cucumber report retains the literal Gherkin step text and existing generic
+JSON validation steps log values. Use only non-sensitive paths, bodies,
+header values and response fields in feature files and validation steps.
+Authorization, host, cookie and protocol framing headers cannot be overridden
+by scenario headers. Request headers and bodies are staged for one request
+and cleared after use.
+
+```gherkin
+Given a REST inventory file "inventory/rest.local.yml"
+And a REST adaptor for "lab-api"
+When I send a GET request to "/api/status"
+Then the HTTP status code should be 200
+And JSONPath "$.status" should be "running"
+```
+
+```gherkin
+Given a REST adaptor for "lab-api"
+And REST request header "accept" is "application/json"
+And the REST JSON body is '{"name":"r1"}'
+When I send a POST request to "/api/devices"
+Then the HTTP status code should be 201
+```
+
+Use `I parse the HTTP response as JSON` to reuse the existing JSONPath count
+and table validators, or use `JSONPath {string} should be {string}` for a
+single response value. Regex and header assertions are also available.
+
+Offline qualification (local mock sockets only):
+
+```bash
+cargo test --locked --lib
+cargo test --locked --test cucumber -- --tags @rest
+```
+
+Optional live test: configure `lab-api` in an ignored inventory file with an
+authorized endpoint whose GET / returns 200. This is separate from SSH live
+features. No external API is called by the default offline tests.
+
+```bash
+BDD_REST_INVENTORY=inventory/rest.local.yml BDD_REST_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @rest_live
+```
+
+OTG and Keysight-specific data models are deferred to v0.8.0. REST inventory
+group inheritance, binary/streaming payloads and RESTCONF-specific behavior
+are outside this initial scope.
+
 ## Allure Reporting
 
 Generate the report:
@@ -377,12 +460,17 @@ The Allure report provides:
 - [x] Concrete vaultrs client, token authentication and TLS configuration
 - [x] Live Vault and inventory-to-SSH qualification (local development lab)
 - [x] Vault AppRole login and live AppRole-to-SSH qualification (local development lab)
+- [x] Native HTTP/REST adaptor (v0.7.0 development)
+- [ ] OTG adaptor / Keysight back-to-back (v0.8.0)
+- [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Development v0.7.0 introduces the native HTTP/REST adaptor; CI and live lab qualification pending.
 
 Release 0.6.0 adds explicit AppRole authentication in the native Vault
 backend without changing the existing token mode, inventory schema or

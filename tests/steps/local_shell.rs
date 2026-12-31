@@ -6,6 +6,7 @@ use bdd_hello_world::adaptors::local_shell::LocalShellAdaptor;
 #[given("a local shell adaptor")]
 async fn create_adaptor(world: &mut TestWorld) {
     super::ssh::ensure_no_open_session(world);
+    super::rest::clear_rest(world);
     world.persistent_ssh = None;
     world.ssh = None;
     world.local_shell = Some(LocalShellAdaptor::new());
@@ -14,6 +15,7 @@ async fn create_adaptor(world: &mut TestWorld) {
 #[given(expr = "an SSH adaptor for {string}")]
 async fn create_ssh_adaptor(world: &mut TestWorld, profile: String) {
     super::ssh::ensure_no_open_session(world);
+    super::rest::clear_rest(world);
     world.persistent_ssh = None;
     let adaptor = super::ssh::configured_adaptor(world, &profile).await.expect("Invalid SSH configuration or credentials");
     world.local_shell = None;

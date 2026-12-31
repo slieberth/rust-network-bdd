@@ -37,6 +37,7 @@ pub(super) async fn configured_adaptor(world: &TestWorld, name: &str) -> std::io
 #[given(expr = "an SSH connection to {string}")]
 async fn open_connection(world: &mut TestWorld, profile: String) {
     ensure_no_open_session(world);
+    super::rest::clear_rest(world);
     let adaptor = configured_adaptor(world, &profile).await.expect("Invalid SSH configuration or credentials");
     let mut session = PersistentSshSession::new().expect("Cannot initialize SSH registry");
     session.open(&adaptor).await.expect("Cannot open SSH connection");
