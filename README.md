@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.2.0
+# Rust Network BDD — v0.3.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -16,6 +16,7 @@ interactive Allure reporting.
 - Modular adaptor architecture
 - LocalShell adaptor
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
+- Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Regular expression, TextFSM and JSONPath analyzers
 - Generic and data-table-driven validation
 - Interactive Allure reporting
@@ -112,7 +113,7 @@ host fingerprint, then use `--tags @linux`. Set `BDD_SSH_LIVE=1` only for
 these live tests. The default `cargo test --locked --test cucumber` remains
 offline. Run `cargo test --locked --lib` for local adapter validation tests.
 
-## Persistent SSH sessions (development branch)
+## Persistent SSH sessions
 
 The existing `Given an SSH adaptor for "linux"` step still opens one session
 per command. Use the new `Given an SSH connection to "linux"` step to hold a
@@ -191,13 +192,21 @@ The Allure report provides:
 - [x] Data table driven validation
 - [x] JSONPath analyzer
 - [x] SSH adaptor (one authenticated session per command)
-- [ ] Persistent SSH sessions — initial implementation, live qualification pending
+- [x] Persistent SSH sessions — qualified in Linux and Zebra-RS lab
 - [ ] YAML host dictionary
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Release 0.3.0 adds scenario-scoped persistent SSH sessions. Locked CI passed
+5 library tests and 17 offline scenarios (69 steps). Lab qualification on
+2026-12-31: Linux session continuity and explicit close (1 scenario, 8 steps),
+Zebra-RS command reuse without explicit close (1 scenario, 7 steps), and an
+isolated intentional Linux assertion failure (expected exit 1), with the
+after-hook log confirming cleanup of one session. Zebra-RS cleanup was not
+independently confirmed from its log. All lab results were maintainer-reported.
 
 Release 0.2.0 includes the initial native SSH adaptor. Qualification:
 GitHub Actions locked build, 3 library tests, 17 offline scenarios (69 steps);
@@ -206,7 +215,7 @@ and Ubuntu/OpenSSH (1 scenario, 3 steps), reported on 2026-12-31.
 Allure attachments were generated for both live tests.
 
 The interactive PTY does not expose a reliable per-command POSIX exit status.
-Persistent SSH session qualification, YAML host configuration, additional
+YAML host configuration, additional
 vendor profiles and HTTP REST remain follow-up work.
 
 ## Author
