@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.3.0
+# Rust Network BDD — v0.4.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -156,7 +156,7 @@ registry idle expiry, verified Hybrid completion, no implicit reconnect,
 no automatic pager or privilege transitions. Asynchronous teardown is bounded
 and cannot be guaranteed if the test process is forcibly terminated.
 
-## YAML Inventory Resolver (development preview)
+## YAML Inventory Resolver
 
 The inventory module parses and validates an Ansible-inspired YAML subset
 without opening network connections or accessing credentials.
@@ -240,7 +240,7 @@ The Allure report provides:
 - [x] JSONPath analyzer
 - [x] SSH adaptor (one authenticated session per command)
 - [x] Persistent SSH sessions — qualified in Linux and Zebra-RS lab
-- [x] YAML host dictionary: offline resolver (development preview)
+- [x] YAML host dictionary: qualified offline resolver
 - [ ] Credential provider and HashiCorp Vault integration
 - [ ] Inventory-to-SSH adaptor integration
 - [ ] Structured JSON result model
@@ -248,6 +248,12 @@ The Allure report provides:
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Release 0.4.0 adds the offline YAML inventory resolver. Locked CI passed
+19 library unit tests (14 inventory tests), 8 features, 19 scenarios (79 steps),
+and generated 20 CLI attachments. Maintainer-reported Ubuntu lab inventory
+run on 2026-12-31: 1 feature, 2 scenarios, 10 steps passed; no CLI attachments
+(expected). Credential retrieval and SSH inventory integration are follow-up work.
 
 Release 0.3.0 adds scenario-scoped persistent SSH sessions. Locked CI passed
 5 library tests and 17 offline scenarios (69 steps). Lab qualification on
@@ -264,7 +270,7 @@ and Ubuntu/OpenSSH (1 scenario, 3 steps), reported on 2026-12-31.
 Allure attachments were generated for both live tests.
 
 The interactive PTY does not expose a reliable per-command POSIX exit status.
-YAML host configuration, additional
+Credential retrieval, inventory-to-SSH integration, additional
 vendor profiles and HTTP REST remain follow-up work.
 
 ## Author
