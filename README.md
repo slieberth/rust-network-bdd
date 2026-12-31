@@ -209,9 +209,10 @@ The object-safe async `CredentialProvider` resolves typed inventory references.
 `EnvironmentCredentialProvider` reads the named username and key-path environment
 variables without loading key files. `VaultCredentialProvider<B>` provides the
 KV v2 lookup contract against an injected `VaultKv2Backend`, with mock coverage
-for mount/path, password credentials and sanitized error mapping. **The concrete
-vaultrs client is not yet implemented**; the Cucumber runner does not configure
-a Vault backend and Vault references fail closed (no fallback to environment).
+for mount/path, password credentials and sanitized error mapping. The pinned
+`vaultrs` 0.8.0 client now supplies `VaultrsBackend`, selected only for Vault
+references. It reads KV v2 username/password fields, not private keys; no
+fallback to environment credentials. AppRole and renewal are future work.
 
 `SshAdaptor::from_inventory` constructs an SSH adaptor from the resolved host
 and the selected provider (validating connection metadata before resolving
@@ -242,6 +243,61 @@ cargo test --locked --test cucumber
 BDD_SSH_INVENTORY=inventory/lab.yml BDD_SSH_LIVE=1 \
   cargo test --locked --test cucumber -- --tags '@linux and @persistent'
 ```
+
+### Native Vault KV v2 (token authentication)
+
+Configure the Vault client through environment variables, not the inventory:
+
+- `VAULT_ADDR`: HTTPS origin, e.g. `https://vault.example:8200` (no path).
+- `VAULT_TOKEN`: short-lived, minimally privileged token supplied securely.
+- `VAULT_CACERT`: optional PEM CA bundle; replaces system roots if supplied.
+- `VAULT_NAMESPACE`: optional Vault namespace.
+- `BDD_VAULT_ALLOW_HTTP_LOOPBACK=1`: explicit local-only HTTP development
+  exception for a literal loopback IP (127.0.0.1 or ::1), never a remote host.
+
+TLS verification cannot be disabled; proxies and redirects are disabled.
+Only KV v2 reads are implemented. The client times out after 10 seconds
+(5-second connect timeout). The two token copies owned by the client are
+zeroized on drop; HTTP-library and OS environment copies are outside that
+guarantee. Upstream tracing is muted during the Vault request; framework
+errors contain fixed categories instead of raw Vault error bodies.
+Do not enable HTTP/debug traffic logs around real secrets. Never commit tokens.
+
+For an isolated read test, use an existing authorized KV v2 secret that
+contains string fields username and password. The following example does
+not print either field:
+
+```bash
+export VAULT_ADDR=https://vault.example:8200
+# For a private CA, set VAULT_CACERT to its verified PEM file.
+read -rs -p 'Vault token: ' VAULT_TOKEN; echo
+export VAULT_TOKEN
+export BDD_VAULT_MOUNT=secret
+export BDD_VAULT_PATH=network/linux
+cargo test --locked --lib credentials::native_vault::tests::live_kv2_credentials -- --ignored
+```
+
+For a Vault-to-SSH test, use an ignored inventory file with real host,
+port, platform and verified fingerprint; replace the credential reference:
+
+```yaml
+credentials:
+  provider: vault
+  mount: secret
+  path: network/linux
+```
+
+Then run the existing explicit live test through the inventory:
+
+```bash
+BDD_SSH_INVENTORY=inventory/lab.yml BDD_SSH_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags '@linux and @persistent'
+unset VAULT_TOKEN
+```
+
+The example credentials in tests are fictitious. The native client tests
+use a mock HTTP server bound only to loopback; the explicit ignored live
+test is not part of CI. No real Vault or SSH server is required for CI.
 
 ## Allure Reporting
 
@@ -283,7 +339,9 @@ The Allure report provides:
 - [x] YAML host dictionary: qualified offline resolver
 - [x] Credential provider interface, environment provider and injectable Vault KV v2 backend contract (development preview)
 - [x] Inventory-to-SSH adaptor integration (development preview; live qualification pending)
-- [ ] Concrete vaultrs client and live Vault authentication
+- [x] Concrete vaultrs client, token authentication and TLS configuration (development preview)
+- [ ] Live Vault and inventory-to-SSH qualification
+- [ ] Vault AppRole authentication
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration

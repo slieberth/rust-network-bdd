@@ -1,6 +1,5 @@
 //! Vault KV v2 provider logic, independent of the client transport.
-//! The real vaultrs backend will implement VaultKv2Backend. This milestone
-//! only supplies the injectable contract, not a live Vault HTTP client.
+//! The native vaultrs backend and test backends implement VaultKv2Backend.
 use super::{CredentialError, CredentialFuture, CredentialProvider, Credentials};
 use crate::inventory::CredentialRef;
 use std::{future::Future, pin::Pin};
@@ -51,7 +50,7 @@ impl<B> VaultCredentialProvider<B> {
     pub fn new(backend: B) -> Self { Self { backend } }
 }
 
-fn valid_path(path: &str) -> bool {
+pub(super) fn valid_path(path: &str) -> bool {
     path.split('/').all(|segment| {
         !segment.is_empty() && segment.len() <= 128 && !matches!(segment, "." | "..")
             && segment.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.'))

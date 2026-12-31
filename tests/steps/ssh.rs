@@ -1,7 +1,7 @@
 use cucumber::{given, when, then};
 use crate::TestWorld;
 use bdd_hello_world::adaptors::ssh::{PersistentSshSession, SshAdaptor, SshProfile};
-use bdd_hello_world::{credentials::{CredentialProviders, EnvironmentCredentialProvider}, inventory::Inventory};
+use bdd_hello_world::{credentials::{CredentialProviders, EnvironmentCredentialProvider, VaultCredentialProvider, VaultrsBackend}, inventory::{CredentialRef, Inventory}};
 
 pub(super) fn ensure_no_open_session(world: &TestWorld) {
     assert!(
@@ -22,8 +22,12 @@ pub(super) async fn configured_adaptor(world: &TestWorld, name: &str) -> std::io
     if let Some(inventory) = world.inventory.as_ref().or(selected.as_ref()) {
         let host = inventory.resolve(name).map_err(std::io::Error::other)?;
         let environment = EnvironmentCredentialProvider;
-        // Real Vault client integration follows. Vault references fail closed.
-        let providers = CredentialProviders::new(&environment, None);
+        // Only the explicitly selected provider may read environment/token data.
+        let vault = if matches!(&host.credentials, CredentialRef::Vault { .. }) {
+            Some(VaultCredentialProvider::new(VaultrsBackend::from_env().map_err(std::io::Error::other)?))
+        } else { None };
+        let providers = CredentialProviders::new(&environment,
+            vault.as_ref().map(|p| p as &dyn bdd_hello_world::credentials::CredentialProvider));
         SshAdaptor::from_inventory(host, &providers).await
     } else {
         SshAdaptor::from_env(SshProfile::parse(name)?)

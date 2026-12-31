@@ -2,8 +2,10 @@
 //! No provider may include raw secret values or upstream error bodies in errors.
 mod environment;
 mod vault;
+mod native_vault;
 
 pub use environment::EnvironmentCredentialProvider;
+pub use native_vault::{VaultrsBackend, VaultConfigError};
 pub use vault::{VaultCredentialProvider, VaultKv2Backend, VaultKv2Secret, VaultReadError, VaultReadFuture};
 use crate::inventory::CredentialRef;
 use std::{fmt, future::Future, path::PathBuf, pin::Pin};
