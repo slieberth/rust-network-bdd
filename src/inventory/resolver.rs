@@ -26,6 +26,7 @@ fn valid_env(name: &str) -> bool {
 fn valid_fingerprint(value: &str) -> bool {
     value.strip_prefix("SHA256:").is_some_and(|hash| {
         hash.len() == 43 && hash.bytes().all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'/'))
+            && hash.as_bytes().last().is_some_and(|b| b"AEIMQUYcgkosw048".contains(b))
     })
 }
 

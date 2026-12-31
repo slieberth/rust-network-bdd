@@ -3,12 +3,13 @@
 use std::{fmt, io, path::PathBuf, time::Duration};
 
 use router_connect_rs::{
-    AuthMethod, BatchCancellation, ConnectConfig, SessionJob, SessionManager,
+    BatchCancellation, ConnectConfig, SessionJob, SessionManager,
     SessionPlan, VendorDriver, vendors::{linux::LinuxDriver, zebra_rs::ZebraRsDriver},
     CommandOptions, DiscoveryOptions, RegistryOptions, SessionRegistry, SessionState,
 };
 
 use super::local_shell::ShellOutput;
+use crate::{credentials::{CredentialProvider, SshAuthentication}, inventory::{Platform, ResolvedHost}};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SshProfile {
@@ -35,7 +36,7 @@ impl SshProfile {
 
 pub struct SshAdaptor {
     config: ConnectConfig,
-    key_path: PathBuf,
+    authentication: SshAuthentication,
     profile: SshProfile,
 }
 
@@ -44,6 +45,7 @@ impl fmt::Debug for SshAdaptor {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("SshAdaptor")
             .field("profile", &self.profile)
+            .field("authentication", &self.authentication.kind())
             .finish_non_exhaustive()
     }
 }
@@ -59,7 +61,7 @@ impl SshAdaptor {
         if key_path.as_os_str().is_empty() {
             return Err(invalid("SSH key path is required"));
         }
-        Ok(Self { config, key_path, profile })
+        Ok(Self { config, authentication: SshAuthentication::PrivateKey(key_path), profile })
     }
 
     /// The caller must independently verify the host fingerprint. Use a
@@ -87,6 +89,36 @@ impl SshAdaptor {
         Self::new(config, PathBuf::from(required("BDD_SSH_KEY")?), profile)
     }
 
+    /// Resolve credentials explicitly and construct an adaptor without opening
+    /// SSH. The selected provider may perform a credential backend request.
+    /// No implicit fallback to the legacy BDD_SSH_* configuration.
+    pub async fn from_inventory(host: &ResolvedHost, provider: &dyn CredentialProvider) -> io::Result<Self> {
+        let profile = match host.platform {
+            Platform::Linux => SshProfile::Linux,
+            Platform::ZebraRs => SshProfile::ZebraRs,
+        };
+        let mut config = ConnectConfig {
+            host: host.host.clone(),
+            port: host.port,
+            username: "pending-credential".into(),
+            host_fingerprints: vec![host.host_fingerprint.clone()],
+            connect_timeout: Duration::from_secs(host.connect_timeout),
+            terminal: "vt100".into(),
+            columns: 120,
+            rows: 100,
+        };
+        // Validate non-secret connection metadata before asking any provider.
+        if !(1..=300).contains(&host.connect_timeout) {
+            return Err(invalid("invalid inventory connect timeout"));
+        }
+        config.validate().map_err(|_| invalid("invalid inventory SSH configuration"))?;
+        let (username, authentication) = provider.resolve(&host.credentials).await
+            .map_err(io::Error::other)?.into_parts();
+        config.username = username;
+        config.validate().map_err(|_| invalid("invalid resolved SSH configuration"))?;
+        Ok(Self { config, authentication, profile })
+    }
+
     fn connection_config(&self) -> ConnectConfig {
         ConnectConfig {
             host: self.config.host.clone(),
@@ -104,10 +136,7 @@ impl SshAdaptor {
     /// Hybrid completion. Failed framing or device rejection is an error,
     /// never a successful partial result. SessionManager owns cleanup.
     pub async fn get_cli_output(&self, command: &str) -> io::Result<ShellOutput> {
-        let auth = AuthMethod::PrivateKey {
-            path: self.key_path.clone(),
-            passphrase: None,
-        };
+        let auth = self.authentication.to_router_auth();
         let plan = SessionPlan::new(self.profile.driver(), vec![command.to_owned()]);
         let job = SessionJob::new("bdd-ssh", self.connection_config(), auth, plan);
         let manager = SessionManager::new(1).map_err(|e| io::Error::other(e.to_string()))?;
@@ -179,10 +208,7 @@ impl PersistentSshSession {
         if self.is_open() {
             return Err(invalid("SSH session already open; close it first"));
         }
-        let auth = AuthMethod::PrivateKey {
-            path: adaptor.key_path.clone(),
-            passphrase: None,
-        };
+        let auth = adaptor.authentication.to_router_auth();
         self.registry.open(
             Self::ID,
             adaptor.connection_config(),
@@ -255,6 +281,55 @@ mod tests {
         assert_eq!(session.close().await.unwrap(), 0);
         assert_eq!(session.close().await.unwrap(), 0);
         assert!(!session.is_open());
+    }
+
+    struct TestProvider { calls: std::sync::atomic::AtomicUsize, password: bool }
+    impl CredentialProvider for TestProvider {
+        fn resolve<'a>(&'a self, _: &'a crate::inventory::CredentialRef) -> crate::credentials::CredentialFuture<'a> {
+            Box::pin(async move {
+                self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                if self.password {
+                    crate::credentials::Credentials::password("mock-user".into(), "fixture-secret".into())
+                } else {
+                    crate::credentials::Credentials::private_key("mock-user".into(), PathBuf::from("nonexistent-key"))
+                }
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn inventory_bridge_maps_config_and_auth_without_connecting() {
+        let inventory = crate::inventory::Inventory::from_yaml(include_str!("../../inventory/lab.example.yml")).unwrap();
+        for (alias, password, expected_port, expected_profile) in [
+            ("zebra-rs", true, 2222, SshProfile::ZebraRs),
+            ("linux", false, 22, SshProfile::Linux),
+        ] {
+            let provider = TestProvider { calls: std::sync::atomic::AtomicUsize::new(0), password };
+            let adaptor = SshAdaptor::from_inventory(inventory.resolve(alias).unwrap(), &provider).await.unwrap();
+            assert_eq!(provider.calls.load(std::sync::atomic::Ordering::SeqCst), 1);
+            assert_eq!(adaptor.config.port, expected_port);
+            assert_eq!(adaptor.config.username, "mock-user");
+            assert_eq!(adaptor.profile, expected_profile);
+            assert_eq!(adaptor.config.connect_timeout, Duration::from_secs(10));
+            match adaptor.authentication.to_router_auth() {
+                router_connect_rs::AuthMethod::Password(value) => { assert!(password); assert_eq!(value, "fixture-secret"); },
+                router_connect_rs::AuthMethod::PrivateKey { path, passphrase } => {
+                    assert!(!password); assert_eq!(path, PathBuf::from("nonexistent-key")); assert!(passphrase.is_none());
+                }
+            }
+            let debug = format!("{adaptor:?}");
+            assert!(!debug.contains("fixture-secret") && !debug.contains("mock-user") && !debug.contains("nonexistent-key"));
+        }
+    }
+
+    #[tokio::test]
+    async fn invalid_inventory_fingerprint_does_not_request_credentials() {
+        let inventory = crate::inventory::Inventory::from_yaml(include_str!("../../inventory/lab.example.yml")).unwrap();
+        let mut host = inventory.resolve("zebra-rs").unwrap().clone();
+        host.host_fingerprint = "unverified".into();
+        let provider = TestProvider { calls: std::sync::atomic::AtomicUsize::new(0), password: true };
+        assert!(SshAdaptor::from_inventory(&host, &provider).await.is_err());
+        assert_eq!(provider.calls.load(std::sync::atomic::Ordering::SeqCst), 0);
     }
 
     #[test]

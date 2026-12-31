@@ -191,9 +191,9 @@ unknown fields, invalid values and unresolved required fields fail closed.
 
 The resolver validates fingerprint syntax, not the authenticity of a
 fingerprint. Independently verify real device fingerprints before connecting.
-It does not read tokens, environment credentials, private keys or Vault,
-and the existing SSH steps still use their original environment configuration.
-Actual credential retrieval and the inventory-to-SSH bridge are planned.
+The inventory parser itself does not read tokens, environment credentials,
+private keys or Vault. The credential provider and inventory-to-SSH bridge
+below are the v0.5.0 development preview.
 
 ```bash
 cargo test --locked --lib inventory::
@@ -201,6 +201,46 @@ cargo test --locked --test cucumber -- --tags @inventory
 # With dependencies already cached, enforce Cargo offline mode too:
 cargo test --locked --offline --lib inventory::
 cargo test --locked --offline --test cucumber -- --tags @inventory
+```
+
+## Credential providers (v0.5.0 development preview)
+
+The object-safe async `CredentialProvider` resolves typed inventory references.
+`EnvironmentCredentialProvider` reads the named username and key-path environment
+variables without loading key files. `VaultCredentialProvider<B>` provides the
+KV v2 lookup contract against an injected `VaultKv2Backend`, with mock coverage
+for mount/path, password credentials and sanitized error mapping. **The concrete
+vaultrs client is not yet implemented**; the Cucumber runner does not configure
+a Vault backend and Vault references fail closed (no fallback to environment).
+
+`SshAdaptor::from_inventory` constructs an SSH adaptor from the resolved host
+and the selected provider (validating connection metadata before resolving
+credentials). Both one-shot and scenario-scoped sessions use the selected
+private-key or password authentication. Passwords held by this framework are
+wrapped with Zeroizing and debug output redacts credentials. The current
+router-connect-rs API consumes an owned password String; memory held in the
+transport or OS environment is outside that zeroization guarantee. CLI output
+attachments are not secret filters; use only non-sensitive read-only commands.
+
+The existing SSH Gherkin steps use the selected inventory if loaded through
+`Given an inventory file "inventory/lab.yml"` or through the
+`BDD_SSH_INVENTORY` environment variable. Otherwise the legacy BDD_SSH_*
+configuration remains unchanged. Missing hosts or credentials in a selected
+inventory are errors, never a fallback.
+
+For a real environment-provider test, create an ignored inventory/lab.yml
+with actual lab addresses, ports and independently verified fingerprints.
+Use the environment provider in that file and point its username_env and
+key_env at the existing lab variables. Do not use the fictitious example
+fingerprints or Vault references for this live check.
+
+```bash
+cargo test --locked --lib credentials::
+cargo test --locked --lib adaptors::ssh::
+cargo test --locked --test cucumber
+# Optional authorized Linux lab (requires actual inventory and lab key):
+BDD_SSH_INVENTORY=inventory/lab.yml BDD_SSH_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags '@linux and @persistent'
 ```
 
 ## Allure Reporting
@@ -241,8 +281,9 @@ The Allure report provides:
 - [x] SSH adaptor (one authenticated session per command)
 - [x] Persistent SSH sessions — qualified in Linux and Zebra-RS lab
 - [x] YAML host dictionary: qualified offline resolver
-- [ ] Credential provider and HashiCorp Vault integration
-- [ ] Inventory-to-SSH adaptor integration
+- [x] Credential provider interface, environment provider and injectable Vault KV v2 backend contract (development preview)
+- [x] Inventory-to-SSH adaptor integration (development preview; live qualification pending)
+- [ ] Concrete vaultrs client and live Vault authentication
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration

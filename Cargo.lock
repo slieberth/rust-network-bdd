@@ -206,6 +206,7 @@ dependencies = [
  "textfsm-rust",
  "tokio",
  "tracing",
+ "zeroize",
 ]
 
 [[package]]
