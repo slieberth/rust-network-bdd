@@ -7,3 +7,5 @@ pub mod ssh;
 pub mod inventory;
 
 pub mod rest;
+
+pub mod otg;

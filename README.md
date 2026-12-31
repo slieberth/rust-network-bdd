@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.7.0
+# Rust Network BDD — v0.8.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -16,6 +16,7 @@ interactive Allure reporting.
 - Modular adaptor architecture
 - LocalShell adaptor
 - Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
+- Native OTG adaptor (fixed-packet traffic, control state, port/flow counters)
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
@@ -417,6 +418,210 @@ OTG and Keysight-specific data models are deferred to v0.8.0. REST inventory
 group inheritance, binary/streaming payloads and RESTCONF-specific behavior
 are outside this initial scope.
 
+## Native Open Traffic Generator (OTG) adaptor (v0.8.0)
+
+The vendor-neutral Rust adaptor wraps the v0.7.0 REST transport and implements
+the initial subset of the [OTG OpenAPI v1.73.0](https://github.com/open-traffic-generator/models/blob/v1.73.0/artifacts/openapi.yaml)
+contract:
+
+| API | HTTP | Purpose |
+| --- | --- | --- |
+| /capabilities/version | GET | Read API/controller version |
+| /config | POST / GET | Replace / read back traffic-generator configuration |
+| /control/state | POST | Start and stop explicitly named flows |
+| /monitor/metrics | POST | Flow and port counters |
+
+The library accepts OTG JSON configuration objects and provides a typed
+`BackToBack` builder for two ports and one finite Ethernet/IPv4/UDP flow.
+The example sends 1000 frames of 128 bytes at 1000 packets/s.
+Flow and port counters support JSON uint64 numbers or decimal strings.
+The bounded polling loop requires a stopped flow with at least the expected
+TX count and two identical samples; the BDD assertion then checks exact TX/RX.
+Port counters are checked as lower bounds because they may include unrelated
+control frames. No aggregate assumptions about multi-RX flow rows are made.
+Other protocol emulations, continuous traffic, and full generated OTG models
+are not implemented here.
+
+**Use an isolated, dedicated traffic generator and dedicated test links.**
+Setting OTG config replaces the controller's existing configuration.
+Only named flows are started/stopped, and the scenario after-hook attempts
+stop even after an ambiguous start failure or failed assertion.
+A stop error fails the scenario; verify traffic manually if cleanup fails.
+Process termination or network failure can defeat cleanup, so the example
+uses fixed packets rather than continuous traffic. No automatic config restore.
+Do not connect these test ports to a production network.
+
+The standard REST inventory, verified TLS, optional CA bundle and authentication
+are reused unchanged. The example inventory is
+[inventory/otg.example.yml](inventory/otg.example.yml); use an ignored
+`inventory/otg.local.yml` for actual lab details. No TLS bypass is provided.
+The OTG attachments contain only selected counters/metadata, not raw credentials
+or arbitrary config/response bodies.
+
+### Offline mock qualification
+
+```bash
+cargo test --locked --lib
+cargo test --locked --test cucumber -- --tags @otg
+```
+
+The scripted loopback HTTP mock verifies exact methods, paths and JSON request
+payloads, including explicit start and stop, initial zero/stopped counters,
+and real polling transitions. It does not generate traffic.
+
+### Optional Keysight Ixia-c back-to-back lab
+
+Use the upstream [Ixia-c Docker Compose back-to-back lab](https://github.com/open-traffic-generator/otg-examples/tree/main/docker-compose/b2b)
+on a dedicated Linux VM. It runs one controller and two traffic engines with
+a dedicated veth pair. The example uses engine locations localhost:5555 and
+localhost:5556 and an HTTPS controller on port 8443. Check the
+[compatible release versions](https://ixia-c.dev/releases/) for your platform.
+For ARM64, the vendor lists controller and traffic engine ARM64 variants
+for release 1.73.0-12; do not assume the default upstream compose images are
+ARM64. Verify the manifests before deployment. Review applicable vendor
+terms/EULA before starting containers (no automatic acceptance in this repo).
+Limit access to the controller/engine ports to the isolated lab.
+
+Before live execution, verify connectivity to the controller and its TLS
+certificate against a trusted CA; adjust `base_url` and `ca_cert` in the
+local inventory as needed. Ensure the two example traffic-engine locations
+are valid for the controller. To use different locations edit a **local**
+copy of the live feature. The isolated live feature directory is never run
+during normal offline CI.
+
+```bash
+cp -n inventory/otg.example.yml inventory/otg.local.yml
+# Edit local inventory and install a verified CA if required, then:
+BDD_OTG_INVENTORY=inventory/otg.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_live
+```
+
+Expected flow metrics: frames_tx=1000, frames_rx=1000 and transmit=stopped.
+The example also checks TX/RX port counters and explicitly calls stop.
+The mock runs only against the subset of the versioned standard described above.
+
+#### Validated ARM64 lab configuration
+
+The maintainer's Ubuntu 24.04 ARM64 VM used the following image tags:
+
+| Service | Image |
+| --- | --- |
+| Controller | `ghcr.io/open-traffic-generator/keng-controller-arm64:1.73.0-12` |
+| Traffic engines (two instances) | `ghcr.io/open-traffic-generator/ixia-c-traffic-engine-arm64:1.8.0.921` |
+
+The isolated Compose deployment published only 127.0.0.1:8443 to the
+host. Both traffic engines shared the controller's network namespace;
+TCP 5555/5556 and gRPC 40051 were not published to the host. The veth pair
+`otg-b2b-tx` / `otg-b2b-rx` existed only in that namespace.
+The engines ran with their vendor-required elevated privileges, AF_PACKET
+and no hugepages. Use a disposable dedicated lab VM; privileged containers
+are not a security boundary.
+
+Example Compose configuration for this layout (prepare the TLS files
+described below first):
+
+```yaml
+services:
+  controller:
+    image: ghcr.io/open-traffic-generator/keng-controller-arm64:1.73.0-12
+    command:
+      - "${KENG_EULA_FLAG:?Review and accept vendor EULA first}"
+      - "--http-port"
+      - "8443"
+      - "--disable-app-usage-reporter"
+    ports:
+      - "127.0.0.1:8443:8443"
+    volumes:
+      - ./pki/server:/home/ixia-c/controller/certs:ro
+  traffic_engine_1:
+    image: ghcr.io/open-traffic-generator/ixia-c-traffic-engine-arm64:1.8.0.921
+    network_mode: "service:controller"
+    privileged: true
+    environment:
+      OPT_LISTEN_PORT: "5555"
+      ARG_IFACE_LIST: "virtual@af_packet,otg-b2b-tx"
+      OPT_NO_HUGEPAGES: "Yes"
+  traffic_engine_2:
+    image: ghcr.io/open-traffic-generator/ixia-c-traffic-engine-arm64:1.8.0.921
+    network_mode: "service:controller"
+    privileged: true
+    environment:
+      OPT_LISTEN_PORT: "5556"
+      ARG_IFACE_LIST: "virtual@af_packet,otg-b2b-rx"
+      OPT_NO_HUGEPAGES: "Yes"
+```
+
+The bundled controller certificate lacks a localhost SAN. In the qualified
+lab, a dedicated local CA signed a server certificate with
+`subjectAltName=DNS:localhost,IP:127.0.0.1` and `extendedKeyUsage=serverAuth`.
+The controller's supported certs directory was mounted read-only with
+`server.crt`, `server.key` and `server.csr`. Restrict the private server
+key to the controller's runtime UID (mode 0600); keep the CA private key
+outside the mount with restrictive permissions. Never commit private keys.
+Only the public CA certificate is supplied to the Rust inventory.
+The lab CA and certificate are not distributed with this project.
+
+After personally reviewing and accepting the vendor EULA, explicitly set
+`KENG_EULA_FLAG` to `--accept-eula` in your local shell. Start the controller
+first, then create the dedicated links before starting the traffic engines.
+Run in the dedicated Compose directory:
+
+```bash
+dc() { sudo --preserve-env=KENG_EULA_FLAG docker compose "$@"; }
+dc up -d controller
+PID=$(sudo docker inspect -f '{{.State.Pid}}' "$(dc ps -q controller)")
+# On first startup in a fresh controller namespace:
+sudo nsenter -t "$PID" -n ip link add otg-b2b-tx type veth peer name otg-b2b-rx
+sudo nsenter -t "$PID" -n ip link set otg-b2b-tx up
+sudo nsenter -t "$PID" -n ip link set otg-b2b-rx up
+dc up -d --no-deps traffic_engine_1 traffic_engine_2
+dc ps -a
+sudo nsenter -t "$PID" -n ss -ltnp
+curl -sS -i --cacert pki/ca/ca.crt https://127.0.0.1:8443/capabilities/version
+```
+
+Ensure both veth interfaces are UP and engines listen on 5555 and 5556
+before running the live test. A controller recreation requires recreating
+the veth pair in the new namespace before starting the engines. HTTP 500
+with connection refused at an engine location indicates that the engine
+listener/connectivity should be investigated first.
+
+The qualified inventory used this shape (substitute the actual absolute
+path to the local public CA certificate):
+
+```yaml
+endpoints:
+  otg:
+    base_url: https://127.0.0.1:8443
+    timeout_seconds: 10
+    auth:
+      type: none
+    ca_cert: /absolute/path/to/pki/ca/ca.crt
+```
+
+#### Live qualification — 2026-12-31
+
+Maintainer-reported run on Ubuntu ARM64 against KENG 1.73.0-12
+(SDK 1.73.0, spec 1.*), Ixia-c traffic engine 1.8.0.921,
+with verified TLS using the local CA:
+
+| Metric | Observed |
+| --- | --- |
+| Configured frame size / rate | 128 bytes / 1000 pps |
+| Flow state | stopped |
+| Flow TX / RX | 1000 / 1000 |
+| Frame loss | 0% |
+| TX port counters (TX / RX) | 1000 / 0 |
+| RX port counters (TX / RX) | 0 / 1000 |
+| Config / start / stop warnings | 0 / 0 / 0 |
+| Cucumber | 1 feature, 1 scenario, 10 steps passed |
+| Formatted Allure attachments | 3 |
+
+This is a functional finite-flow qualification over a virtual back-to-back
+link, not a throughput or physical interface benchmark. The local OTG mock
+scenario also passed on ARM64 (1 feature, 1 scenario, 10 steps, 3 attachments).
+Other OTG vendors and protocol emulations have not been live-qualified.
+
 ## Allure Reporting
 
 Generate the report:
@@ -461,7 +666,9 @@ The Allure report provides:
 - [x] Live Vault and inventory-to-SSH qualification (local development lab)
 - [x] Vault AppRole login and live AppRole-to-SSH qualification (local development lab)
 - [x] Native HTTP/REST adaptor (v0.7.0)
-- [ ] OTG adaptor / Keysight back-to-back (v0.8.0)
+- [x] OTG REST adaptor / scripted back-to-back mock (v0.8.0)
+- [x] Keysight Ixia-c back-to-back live qualification (Ubuntu ARM64, verified HTTPS)
+- [ ] Extended traffic metrics, Gherkin validations and Allure (v0.9.0)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
@@ -469,6 +676,14 @@ The Allure report provides:
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Release 0.8.0 adds the initial native OTG REST adaptor. Locked push CI
+[run #54](https://github.com/slieberth/rust-network-bdd/actions/runs/53015324326)
+at `391fb93` passed 50 library tests (one explicitly ignored live Vault
+test), 10 offline features, 23 scenarios (106 steps), and produced 26
+formatted Allure attachments. The maintainer's ARM64 Keysight live qualification
+on 2026-12-31 passed with verified TLS, 1000 TX / 1000 RX frames and no loss;
+see the OTG lab section for the measured counters and test scope.
 
 Release 0.7.0 introduces the native HTTP/REST adaptor, separate endpoint
 inventory, typed HTTP responses, authentication, and REST Gherkin steps.
