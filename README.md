@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.2.0
+# Rust Network BDD — v0.3.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -16,6 +16,7 @@ interactive Allure reporting.
 - Modular adaptor architecture
 - LocalShell adaptor
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
+- Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Regular expression, TextFSM and JSONPath analyzers
 - Generic and data-table-driven validation
 - Interactive Allure reporting
@@ -82,14 +83,15 @@ cargo test --test cucumber -- --tags "@regex"
 
 The SSH adaptor uses the Rust API (SessionManager, Hybrid completion, verified
 echo, bounded session cleanup). Each command opens its own authenticated PTY.
-Persistent sessions, additional vendor profiles and the YAML host dictionary
-are follow-up work. No automatic privilege change or pager handling is enabled.
+The optional persistent-session adaptor below reuses the same PTY via
+SessionRegistry. Additional vendor profiles and YAML host configuration remain
+follow-up work. No automatic privilege change or pager handling is enabled.
 
 Live features are deliberately outside the default Cucumber test directory.
 They require a dedicated authorized unencrypted lab key and independently
 verified host fingerprint. Do not commit keys, passwords or sensitive output.
 The existing stdout-based analyzers and Allure attachments are reused: use
-only non-sensitive read-only commands in this initial lab suite. PTY output
+only non-sensitive read-only commands or ephemeral test-shell variables. PTY output
 is normalized CLI payload; stderr is not independently available and exit
 code is `None` (never infer it from prompt detection).
 
@@ -110,6 +112,49 @@ For Ubuntu/OpenSSH, set the corresponding port, authorized user and trusted
 host fingerprint, then use `--tags @linux`. Set `BDD_SSH_LIVE=1` only for
 these live tests. The default `cargo test --locked --test cucumber` remains
 offline. Run `cargo test --locked --lib` for local adapter validation tests.
+
+## Persistent SSH sessions
+
+The existing `Given an SSH adaptor for "linux"` step still opens one session
+per command. Use the new `Given an SSH connection to "linux"` step to hold a
+single registry entry until explicit close or scenario teardown. The driver
+and authentication are the same as for the one-shot adapter.
+
+```gherkin
+Given an SSH connection to "linux"
+When I execute command "export BDD_PERSISTENT_PROBE=rust-bdd-session"
+And I execute command "printenv BDD_PERSISTENT_PROBE"
+Then stdout should be "rust-bdd-session"
+When I close the SSH connection
+Then the SSH connection should be closed
+```
+
+The shell-local variable demonstrates actual session continuity. The Zebra-RS
+feature deliberately leaves the connection open for the asynchronous Cucumber
+after hook, which cleans up each scenario even after failed steps. A cleanup
+error fails the hook; there is no automatic command replay or reconnect.
+The ready step checks the last confirmed state and idle expiry, not a fresh
+network health check.
+
+Set the same environment variables as for the corresponding live lab and run:
+
+```bash
+BDD_SSH_LIVE=1 cargo test --locked --test cucumber -- --tags '@linux and @persistent'
+BDD_SSH_LIVE=1 cargo test --locked --test cucumber -- --tags '@zebra and @persistent'
+```
+
+For the intentional failure/cleanup check only (Linux lab configuration):
+```bash
+BDD_SSH_LIVE=1 BDD_SSH_CLEANUP_FAILURE=1 cargo test --locked --test cucumber -- --tags @cleanup_failure
+```
+Expect a **nonzero** exit, one failed assertion, the explicit close step skipped,
+and a log entry `SSH scenario cleanup: closed 1 session(s)`. This test is
+isolated from the normal offline and live feature directories.
+
+Initial scope: one persistent SSH session per scenario, default 300-second
+registry idle expiry, verified Hybrid completion, no implicit reconnect,
+no automatic pager or privilege transitions. Asynchronous teardown is bounded
+and cannot be guaranteed if the test process is forcibly terminated.
 
 ## Allure Reporting
 
@@ -147,13 +192,21 @@ The Allure report provides:
 - [x] Data table driven validation
 - [x] JSONPath analyzer
 - [x] SSH adaptor (one authenticated session per command)
-- [ ] Persistent SSH sessions
+- [x] Persistent SSH sessions — qualified in Linux and Zebra-RS lab
 - [ ] YAML host dictionary
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Release 0.3.0 adds scenario-scoped persistent SSH sessions. Locked CI passed
+5 library tests and 17 offline scenarios (69 steps). Lab qualification on
+2026-12-31: Linux session continuity and explicit close (1 scenario, 8 steps),
+Zebra-RS command reuse without explicit close (1 scenario, 7 steps), and an
+isolated intentional Linux assertion failure (expected exit 1), with the
+after-hook log confirming cleanup of one session. Zebra-RS cleanup was not
+independently confirmed from its log. All lab results were maintainer-reported.
 
 Release 0.2.0 includes the initial native SSH adaptor. Qualification:
 GitHub Actions locked build, 3 library tests, 17 offline scenarios (69 steps);
@@ -162,8 +215,8 @@ and Ubuntu/OpenSSH (1 scenario, 3 steps), reported on 2026-12-31.
 Allure attachments were generated for both live tests.
 
 The interactive PTY does not expose a reliable per-command POSIX exit status.
-Persistent SSH sessions, YAML host configuration, additional vendor profiles
-and HTTP REST remain follow-up work.
+YAML host configuration, additional
+vendor profiles and HTTP REST remain follow-up work.
 
 ## Author
 

@@ -1,11 +1,11 @@
-//! One authenticated interactive SSH session per command. Persistent reuse is
-//! intentionally deferred until the initial adapter has been lab-qualified.
+//! SSH adaptors for one-shot commands and explicit scenario-scoped sessions.
 
 use std::{fmt, io, path::PathBuf, time::Duration};
 
 use router_connect_rs::{
     AuthMethod, BatchCancellation, ConnectConfig, SessionJob, SessionManager,
     SessionPlan, VendorDriver, vendors::{linux::LinuxDriver, zebra_rs::ZebraRsDriver},
+    CommandOptions, DiscoveryOptions, RegistryOptions, SessionRegistry, SessionState,
 };
 
 use super::local_shell::ShellOutput;
@@ -135,6 +135,95 @@ impl SshAdaptor {
     }
 }
 
+/// A single explicitly opened SSH session owned by one BDD scenario.
+/// The registry is never shared between scenarios and never reconnects implicitly.
+pub struct PersistentSshSession {
+    registry: SessionRegistry,
+}
+
+impl fmt::Debug for PersistentSshSession {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PersistentSshSession")
+            .field("open", &self.is_open())
+            .finish_non_exhaustive()
+    }
+}
+
+impl PersistentSshSession {
+    const ID: &'static str = "bdd-ssh";
+
+    /// Construction is offline. Opening requires explicit, validated credentials.
+    pub fn new() -> io::Result<Self> {
+        let options = RegistryOptions { max_sessions: 1, ..RegistryOptions::default() };
+        let registry = SessionRegistry::new(options)
+            .map_err(|_| io::Error::other("cannot initialize SSH session registry"))?;
+        Ok(Self { registry })
+    }
+
+    /// Whether an entry exists, not proof of remote liveness.
+    pub fn is_open(&self) -> bool {
+        !self.registry.is_empty()
+    }
+
+    /// A snapshot of the last verified state, not a network health check.
+    pub async fn is_ready(&self) -> io::Result<bool> {
+        if !self.is_open() {
+            return Ok(false);
+        }
+        let snapshot = self.registry.snapshot(Self::ID).await
+            .map_err(|_| io::Error::other("cannot inspect SSH session"))?;
+        Ok(snapshot.state == SessionState::Ready && !snapshot.expired)
+    }
+
+    pub async fn open(&mut self, adaptor: &SshAdaptor) -> io::Result<()> {
+        if self.is_open() {
+            return Err(invalid("SSH session already open; close it first"));
+        }
+        let auth = AuthMethod::PrivateKey {
+            path: adaptor.key_path.clone(),
+            passphrase: None,
+        };
+        self.registry.open(
+            Self::ID,
+            adaptor.connection_config(),
+            auth,
+            adaptor.profile.driver(),
+            DiscoveryOptions::default(),
+        ).await.map_err(|_| io::Error::other("SSH session open or prompt discovery failed"))
+    }
+
+    /// No implicit reconnect or fallback to a new one-shot session.
+    pub async fn get_cli_output(&self, command: &str) -> io::Result<ShellOutput> {
+        if !self.is_open() {
+            return Err(invalid("SSH session is not open"));
+        }
+        let record = self.registry.execute(Self::ID, command, CommandOptions::default(), None)
+            .await.map_err(|_| io::Error::other("persistent SSH command execution failed"))?;
+        if !record.result.completed()
+            || record.result.session_state() != SessionState::Ready
+            || record.device_error.is_some()
+        {
+            return Err(io::Error::other("persistent SSH command rejected or incomplete"));
+        }
+        Ok(ShellOutput {
+            stdout: record.result.output(),
+            stderr: String::new(),
+            exit_code: None,
+        })
+    }
+
+    /// Idempotent for scenario cleanup. Returns number of removed entries.
+    /// Registry removes entries before bounded disconnect; no CLI exit command.
+    pub async fn close(&mut self) -> io::Result<usize> {
+        let results = self.registry.shutdown().await;
+        let count = results.len();
+        if results.iter().any(|(_, result)| result.is_err()) {
+            return Err(io::Error::other("SSH session disconnect failed"));
+        }
+        Ok(count)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -150,6 +239,22 @@ mod tests {
             columns: 120,
             rows: 100,
         }
+    }
+
+    #[tokio::test]
+    async fn persistent_registry_starts_closed_and_never_implicitly_connects() {
+        let session = PersistentSshSession::new().unwrap();
+        assert!(!session.is_open());
+        assert!(!session.is_ready().await.unwrap());
+        assert!(session.get_cli_output("show ip route").await.is_err());
+    }
+
+    #[tokio::test]
+    async fn persistent_cleanup_is_idempotent_when_empty() {
+        let mut session = PersistentSshSession::new().unwrap();
+        assert_eq!(session.close().await.unwrap(), 0);
+        assert_eq!(session.close().await.unwrap(), 0);
+        assert!(!session.is_open());
     }
 
     #[test]

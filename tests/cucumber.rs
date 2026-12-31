@@ -6,7 +6,7 @@ use bdd_hello_world::adaptors::local_shell::{
 };
 
 use bdd_hello_world::analyzers::textfsm::TextFsmRecord;
-use bdd_hello_world::adaptors::ssh::SshAdaptor;
+use bdd_hello_world::adaptors::ssh::{SshAdaptor, PersistentSshSession};
 
 mod steps;
 mod reporting;
@@ -17,6 +17,7 @@ pub struct TestWorld {
     greeting: String,
     local_shell: Option<LocalShellAdaptor>,
     ssh: Option<SshAdaptor>,
+    persistent_ssh: Option<PersistentSshSession>,
     shell_output: Option<ShellOutput>,
     textfsm_records: Option<Vec<TextFsmRecord>>,
     json_document: Option<serde_json::Value>,
@@ -56,12 +57,26 @@ async fn main() {
     let file = fs::File::create(report_file).unwrap();
 
     let feature_path = if matches!(std::env::var("BDD_SSH_LIVE").as_deref(), Ok("1")) {
-        "tests/live_features"
+        if matches!(std::env::var("BDD_SSH_CLEANUP_FAILURE").as_deref(), Ok("1")) {
+            "tests/cleanup_failure_features"
+        } else {
+            "tests/live_features"
+        }
     } else {
         "tests/features"
     };
 
     let result = TestWorld::cucumber()
+        .after(|_, _, _, _, world| Box::pin(async move {
+            if let Some(world) = world {
+                if let Some(session) = world.persistent_ssh.as_mut() {
+                    let closed = session.close().await.expect("SSH scenario cleanup failed");
+                    if closed > 0 {
+                        tracing::info!("SSH scenario cleanup: closed {closed} session(s)");
+                    }
+                }
+            }
+        }))
         .init_tracing()
         .with_writer(
             writer::Basic::stdout()
