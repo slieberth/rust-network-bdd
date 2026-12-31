@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.7.0 (development)
+# Rust Network BDD — v0.7.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -460,7 +460,7 @@ The Allure report provides:
 - [x] Concrete vaultrs client, token authentication and TLS configuration
 - [x] Live Vault and inventory-to-SSH qualification (local development lab)
 - [x] Vault AppRole login and live AppRole-to-SSH qualification (local development lab)
-- [x] Native HTTP/REST adaptor (v0.7.0 development)
+- [x] Native HTTP/REST adaptor (v0.7.0)
 - [ ] OTG adaptor / Keysight back-to-back (v0.8.0)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
@@ -470,7 +470,26 @@ The Allure report provides:
 
 ## Project Status
 
-Development v0.7.0 introduces the native HTTP/REST adaptor; CI and live lab qualification pending.
+Release 0.7.0 introduces the native HTTP/REST adaptor, separate endpoint
+inventory, typed HTTP responses, authentication, and REST Gherkin steps.
+Locked CI [run #47](https://github.com/slieberth/rust-network-bdd/actions/runs/52973500923)
+at `e2a1e70` passed 46 library tests (one explicitly ignored live Vault
+test), 9 offline features, 22 scenarios (96 steps), and produced
+23 formatted Allure attachments.
+
+Maintainer-reported Ubuntu ARM64 lab qualification on 2026-12-31:
+the offline REST tests passed. The BNG Blaster Controller 1.1.2 with
+BNG Blaster 1.3.0 was accessed on literal loopback HTTP without authentication.
+
+| Live check | Scenarios | Steps | Allure attachments |
+| --- | ---: | ---: | ---: |
+| GET / (HTML, HTTP 200, chunked response) | 1 | 3 | 1 |
+| GET /api/v1/version and /api/v1/instances (JSON, HTTP status, header and JSONPath validation) | 2 | 14 | 2 |
+
+The BNG Blaster-specific assertions were run using a local lab feature,
+not part of the default offline suite. No live HTTPS, REST authentication
+or mutating HTTP method qualification is claimed; OTG/Keysight support
+remains follow-up work.
 
 Release 0.6.0 adds explicit AppRole authentication in the native Vault
 backend without changing the existing token mode, inventory schema or
