@@ -156,6 +156,53 @@ registry idle expiry, verified Hybrid completion, no implicit reconnect,
 no automatic pager or privilege transitions. Asynchronous teardown is bounded
 and cannot be guaranteed if the test process is forcibly terminated.
 
+## YAML Inventory Resolver (development preview)
+
+The inventory module parses and validates an Ansible-inspired YAML subset
+without opening network connections or accessing credentials.
+
+```rust
+use bdd_hello_world::inventory::Inventory;
+
+let inventory = Inventory::from_file("inventory/lab.example.yml")?;
+let host = inventory.resolve("zebra-rs")?;
+assert_eq!(host.port, 2222);
+
+```
+
+See [inventory/lab.example.yml](inventory/lab.example.yml). It contains
+fictional fingerprints and example addresses/ports; it is for offline tests,
+not a usable SSH configuration. A local `inventory/lab.yml` or
+`inventory/*.local.yml` is ignored by Git.
+
+Supported schema: one root `all` group, nested `children`, group `vars`,
+and `hosts` maps with optional per-host overrides (null means no overrides).
+Group names are globally unique; hosts can belong to multiple groups.
+Only the documented connection fields and Linux/Zebra-RS SSH profiles are
+accepted. Credentials are atomic typed references: `vault` (mount/path)
+or `environment` (username/key environment variable names).
+
+Precedence: built-in defaults (SSH, port 22, timeout 10s), root vars, deeper
+groups, then explicit host vars. Equal-depth groups or repeated host
+definitions must agree on overlapping fields; even a higher-priority
+override cannot silently hide an equal-priority conflict. The inventory
+is fully validated before exposing any host. Duplicate YAML keys,
+unknown fields, invalid values and unresolved required fields fail closed.
+
+The resolver validates fingerprint syntax, not the authenticity of a
+fingerprint. Independently verify real device fingerprints before connecting.
+It does not read tokens, environment credentials, private keys or Vault,
+and the existing SSH steps still use their original environment configuration.
+Actual credential retrieval and the inventory-to-SSH bridge are planned.
+
+```bash
+cargo test --locked --lib inventory::
+cargo test --locked --test cucumber -- --tags @inventory
+# With dependencies already cached, enforce Cargo offline mode too:
+cargo test --locked --offline --lib inventory::
+cargo test --locked --offline --test cucumber -- --tags @inventory
+```
+
 ## Allure Reporting
 
 Generate the report:
@@ -193,7 +240,9 @@ The Allure report provides:
 - [x] JSONPath analyzer
 - [x] SSH adaptor (one authenticated session per command)
 - [x] Persistent SSH sessions — qualified in Linux and Zebra-RS lab
-- [ ] YAML host dictionary
+- [x] YAML host dictionary: offline resolver (development preview)
+- [ ] Credential provider and HashiCorp Vault integration
+- [ ] Inventory-to-SSH adaptor integration
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration

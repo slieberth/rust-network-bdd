@@ -4,3 +4,4 @@ pub mod textfsm;
 pub mod validation;
 pub mod jsonpath;
 pub mod ssh;
+pub mod inventory;
