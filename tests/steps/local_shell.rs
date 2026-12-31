@@ -2,10 +2,20 @@ use cucumber::{given, when, then};
 
 use crate::TestWorld;
 use bdd_hello_world::adaptors::local_shell::LocalShellAdaptor;
+use bdd_hello_world::adaptors::ssh::{SshAdaptor, SshProfile};
 
 #[given("a local shell adaptor")]
 async fn create_adaptor(world: &mut TestWorld) {
+    world.ssh = None;
     world.local_shell = Some(LocalShellAdaptor::new());
+}
+
+#[given(expr = "an SSH adaptor for {string}")]
+async fn create_ssh_adaptor(world: &mut TestWorld, profile: String) {
+    let profile = SshProfile::parse(&profile).expect("Invalid SSH profile");
+    let adaptor = SshAdaptor::from_env(profile).expect("Invalid SSH configuration");
+    world.local_shell = None;
+    world.ssh = Some(adaptor);
 }
 
 #[when(expr = "I execute command {string}")]
@@ -13,15 +23,15 @@ async fn execute_command(
     world: &mut TestWorld,
     command: String,
 ) {
-    let adaptor = world
-        .local_shell
-        .as_ref()
-        .expect("LocalShell adaptor not initialized");
+    world.shell_output = None;
+    world.textfsm_records = None;
+    world.json_document = None;
 
-    let output = adaptor
-        .get_cli_output(&command)
-        .await
-        .expect("Command execution failed");
+    let output = match (&world.local_shell, &world.ssh) {
+        (Some(adaptor), None) => adaptor.get_cli_output(&command).await,
+        (None, Some(adaptor)) => adaptor.get_cli_output(&command).await,
+        _ => panic!("Select exactly one command adaptor"),
+    }.expect("Command execution failed");
 
     tracing::info!(
         "\nCOMMAND:\n{}\n\nSTDOUT:\n{}\n\nSTDERR:\n{}\n\nEXIT CODE:\n{:?}",
