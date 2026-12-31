@@ -12,6 +12,8 @@ use bdd_hello_world::inventory::{Inventory, ResolvedHost};
 
 use bdd_hello_world::{adaptors::rest::{RestAdaptor, RestRequest, RestResponse}, inventory::RestInventory};
 
+use bdd_hello_world::adaptors::otg::{OtgAdaptor, FlowMetric, PortMetric};
+
 mod steps;
 mod reporting;
 
@@ -31,6 +33,10 @@ pub struct TestWorld {
     rest: Option<RestAdaptor>,
     rest_request: Option<RestRequest>,
     rest_response: Option<RestResponse>,
+    otg: Option<OtgAdaptor>,
+    otg_metric: Option<FlowMetric>,
+    otg_ports: Vec<PortMetric>,
+    otg_mock: Option<steps::otg::mock::MockOtg>,
 }
 
 
@@ -68,8 +74,12 @@ async fn main() {
 
     let rest_live = matches!(std::env::var("BDD_REST_LIVE").as_deref(), Ok("1"));
     let ssh_live = matches!(std::env::var("BDD_SSH_LIVE").as_deref(), Ok("1"));
-    assert!(!(rest_live && ssh_live), "Select either REST or SSH live features");
-    let feature_path = if rest_live {
+    let otg_live = matches!(std::env::var("BDD_OTG_LIVE").as_deref(), Ok("1"));
+    assert!((rest_live as usize) + (ssh_live as usize) + (otg_live as usize) <= 1,
+        "Select only one live feature directory");
+    let feature_path = if otg_live {
+        "tests/otg_live_features"
+    } else if rest_live {
         "tests/rest_live_features"
     } else if ssh_live {
         if matches!(std::env::var("BDD_SSH_CLEANUP_FAILURE").as_deref(), Ok("1")) {
@@ -84,12 +94,22 @@ async fn main() {
     let result = TestWorld::cucumber()
         .after(|_, _, _, _, world| Box::pin(async move {
             if let Some(world) = world {
+                // Attempt both cleanups even if either reports an error.
+                let otg_cleanup = if let Some(otg) = world.otg.as_mut() {
+                    if otg.has_pending_stop() {
+                        let result = otg.stop().await;
+                        if result.is_ok() { tracing::info!("OTG scenario cleanup: stopped tracked flows"); }
+                        result.map(|_| ())
+                    } else { Ok(()) }
+                } else { Ok(()) };
                 if let Some(session) = world.persistent_ssh.as_mut() {
                     let closed = session.close().await.expect("SSH scenario cleanup failed");
                     if closed > 0 {
                         tracing::info!("SSH scenario cleanup: closed {closed} session(s)");
                     }
                 }
+                otg_cleanup.expect("OTG scenario cleanup failed; manually verify traffic stopped");
+                if let Some(mock) = world.otg_mock.take() { mock.finish().await; }
             }
         }))
         .init_tracing()

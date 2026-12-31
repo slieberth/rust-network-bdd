@@ -73,6 +73,12 @@ pub fn prepare_allure_attachments(
                                 if name.starts_with("I execute command ") {
                                     Some("CLI Output")
 
+                                } else if name.starts_with("I wait for OTG flow ") {
+                                    Some("OTG Flow Metrics")
+
+                                } else if name.starts_with("I read OTG port metrics ") {
+                                    Some("OTG Port Metrics")
+
                                 } else if name.starts_with("I send a ") && name.contains(" request to ") {
                                     Some("HTTP Request / Response")
 

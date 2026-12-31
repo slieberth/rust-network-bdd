@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.7.0
+# Rust Network BDD — v0.8.0 (development)
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -16,6 +16,7 @@ interactive Allure reporting.
 - Modular adaptor architecture
 - LocalShell adaptor
 - Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
+- Native OTG adaptor (fixed-packet traffic, control state, port/flow counters)
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
@@ -417,6 +418,89 @@ OTG and Keysight-specific data models are deferred to v0.8.0. REST inventory
 group inheritance, binary/streaming payloads and RESTCONF-specific behavior
 are outside this initial scope.
 
+## Native Open Traffic Generator (OTG) adaptor (v0.8.0 development)
+
+The vendor-neutral Rust adaptor wraps the v0.7.0 REST transport and implements
+the initial subset of the [OTG OpenAPI v1.73.0](https://github.com/open-traffic-generator/models/blob/v1.73.0/artifacts/openapi.yaml)
+contract:
+
+| API | HTTP | Purpose |
+| --- | --- | --- |
+| /capabilities/version | GET | Read API/controller version |
+| /config | POST / GET | Replace / read back traffic-generator configuration |
+| /control/state | POST | Start and stop explicitly named flows |
+| /monitor/metrics | POST | Flow and port counters |
+
+The library accepts OTG JSON configuration objects and provides a typed
+`BackToBack` builder for two ports and one finite Ethernet/IPv4/UDP flow.
+The example sends 1000 frames of 128 bytes at 1000 packets/s.
+Flow and port counters support JSON uint64 numbers or decimal strings.
+The bounded polling loop requires a stopped flow with at least the expected
+TX count and two identical samples; the BDD assertion then checks exact TX/RX.
+Port counters are checked as lower bounds because they may include unrelated
+control frames. No aggregate assumptions about multi-RX flow rows are made.
+Other protocol emulations, continuous traffic, and full generated OTG models
+are not implemented here.
+
+**Use an isolated, dedicated traffic generator and dedicated test links.**
+Setting OTG config replaces the controller's existing configuration.
+Only named flows are started/stopped, and the scenario after-hook attempts
+stop even after an ambiguous start failure or failed assertion.
+A stop error fails the scenario; verify traffic manually if cleanup fails.
+Process termination or network failure can defeat cleanup, so the example
+uses fixed packets rather than continuous traffic. No automatic config restore.
+Do not connect these test ports to a production network.
+
+The standard REST inventory, verified TLS, optional CA bundle and authentication
+are reused unchanged. The example inventory is
+[inventory/otg.example.yml](inventory/otg.example.yml); use an ignored
+`inventory/otg.local.yml` for actual lab details. No TLS bypass is provided.
+The OTG attachments contain only selected counters/metadata, not raw credentials
+or arbitrary config/response bodies.
+
+### Offline mock qualification
+
+```bash
+cargo test --locked --lib
+cargo test --locked --test cucumber -- --tags @otg
+```
+
+The scripted loopback HTTP mock verifies exact methods, paths and JSON request
+payloads, including explicit start and stop, initial zero/stopped counters,
+and real polling transitions. It does not generate traffic.
+
+### Optional Keysight Ixia-c back-to-back lab
+
+Use the upstream [Ixia-c Docker Compose back-to-back lab](https://github.com/open-traffic-generator/otg-examples/tree/main/docker-compose/b2b)
+on a dedicated Linux VM. It runs one controller and two traffic engines with
+a dedicated veth pair. The example uses engine locations localhost:5555 and
+localhost:5556 and an HTTPS controller on port 8443. Check the
+[compatible release versions](https://ixia-c.dev/releases/) for your platform.
+For ARM64, the vendor lists controller and traffic engine ARM64 variants
+for release 1.73.0-12; do not assume the default upstream compose images are
+ARM64. Verify the manifests before deployment. Review applicable vendor
+terms/EULA before starting containers (no automatic acceptance in this repo).
+Limit access to the controller/engine ports to the isolated lab.
+
+Before live execution, verify connectivity to the controller and its TLS
+certificate against a trusted CA; adjust `base_url` and `ca_cert` in the
+local inventory as needed. Ensure the two example traffic-engine locations
+are valid for the controller. To use different locations edit a **local**
+copy of the live feature. The isolated live feature directory is never run
+during normal offline CI.
+
+```bash
+cp -n inventory/otg.example.yml inventory/otg.local.yml
+# Edit local inventory and install a verified CA if required, then:
+BDD_OTG_INVENTORY=inventory/otg.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_live
+```
+
+Expected flow metrics: frames_tx=1000, frames_rx=1000 and transmit=stopped.
+The example also checks TX/RX port counters and explicitly calls stop.
+Ixia-c live qualification is pending; the mock runs only against the
+subset of the versioned standard described above.
+
 ## Allure Reporting
 
 Generate the report:
@@ -461,7 +545,9 @@ The Allure report provides:
 - [x] Live Vault and inventory-to-SSH qualification (local development lab)
 - [x] Vault AppRole login and live AppRole-to-SSH qualification (local development lab)
 - [x] Native HTTP/REST adaptor (v0.7.0)
-- [ ] OTG adaptor / Keysight back-to-back (v0.8.0)
+- [x] OTG REST adaptor / scripted back-to-back mock (v0.8.0 development)
+- [ ] Keysight Ixia-c back-to-back live qualification
+- [ ] Extended traffic metrics, Gherkin validations and Allure (v0.9.0)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
@@ -469,6 +555,8 @@ The Allure report provides:
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Development v0.8.0 adds the initial native OTG REST adaptor. CI and Ixia-c live lab qualification pending.
 
 Release 0.7.0 introduces the native HTTP/REST adaptor, separate endpoint
 inventory, typed HTTP responses, authentication, and REST Gherkin steps.

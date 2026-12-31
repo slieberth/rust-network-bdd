@@ -1,0 +1,9 @@
+# Copy to inventory/otg.local.yml and configure the dedicated OTG controller.
+# HTTPS verification remains mandatory. Use a verified CA bundle, if needed.
+endpoints:
+  otg:
+    base_url: https://localhost:8443
+    timeout_seconds: 10
+    auth:
+      type: none
+    # ca_cert: /absolute/path/to/verified-controller-ca.pem
