@@ -22,3 +22,7 @@ cat > .gitignore <<'EOF'
 # macOS
 .DS_Store
 EOF
+
+# Private inventory overrides
+/inventory/lab.yml
+/inventory/*.local.yml

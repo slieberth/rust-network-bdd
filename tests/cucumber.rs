@@ -8,6 +8,8 @@ use bdd_hello_world::adaptors::local_shell::{
 use bdd_hello_world::analyzers::textfsm::TextFsmRecord;
 use bdd_hello_world::adaptors::ssh::{SshAdaptor, PersistentSshSession};
 
+use bdd_hello_world::inventory::{Inventory, ResolvedHost};
+
 mod steps;
 mod reporting;
 
@@ -21,6 +23,8 @@ pub struct TestWorld {
     shell_output: Option<ShellOutput>,
     textfsm_records: Option<Vec<TextFsmRecord>>,
     json_document: Option<serde_json::Value>,
+    inventory: Option<Inventory>,
+    inventory_host: Option<ResolvedHost>,
 }
 
 

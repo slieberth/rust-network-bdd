@@ -1,0 +1,31 @@
+# Offline example only. Replace addresses, ports and pinned fingerprints
+# with independently verified lab values before any future SSH connection.
+all:
+  vars:
+    port: 22
+    connect_timeout: 10
+    adaptor: ssh
+  children:
+    routers:
+      vars:
+        platform: zebra-rs
+      hosts:
+        zebra-rs:
+          host: 127.0.0.1
+          port: 2222
+          host_fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          credentials:
+            provider: vault
+            mount: secret
+            path: network/zebra-rs
+    servers:
+      vars:
+        platform: linux
+      hosts:
+        linux:
+          host: 127.0.0.1
+          host_fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+          credentials:
+            provider: environment
+            username_env: BDD_SSH_USERNAME
+            key_env: BDD_SSH_KEY
