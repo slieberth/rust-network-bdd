@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.5.0
+# Rust Network BDD — v0.6.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -204,7 +204,7 @@ cargo test --locked --offline --lib inventory::
 cargo test --locked --offline --test cucumber -- --tags @inventory
 ```
 
-## Credential providers (v0.5.0)
+## Credential providers
 
 The object-safe async `CredentialProvider` resolves typed inventory references.
 `EnvironmentCredentialProvider` reads the named username and key-path environment
@@ -213,7 +213,8 @@ KV v2 lookup contract against an injected `VaultKv2Backend`, with mock coverage
 for mount/path, password credentials and sanitized error mapping. The pinned
 `vaultrs` 0.8.0 client now supplies `VaultrsBackend`, selected only for Vault
 references. It reads KV v2 username/password fields, not private keys; no
-fallback to environment credentials. AppRole and renewal are future work.
+fallback to environment credentials. Native AppRole login is available in
+v0.6.0; automatic token renewal is not implemented.
 
 `SshAdaptor::from_inventory` constructs an SSH adaptor from the resolved host
 and the selected provider (validating connection metadata before resolving
@@ -245,19 +246,20 @@ BDD_SSH_INVENTORY=inventory/lab.yml BDD_SSH_LIVE=1 \
   cargo test --locked --test cucumber -- --tags '@linux and @persistent'
 ```
 
-### Native Vault KV v2 (token authentication)
+### Native Vault KV v2 (token authentication by default)
 
 Configure the Vault client through environment variables, not the inventory:
 
 - `VAULT_ADDR`: HTTPS origin, e.g. `https://vault.example:8200` (no path).
-- `VAULT_TOKEN`: short-lived, minimally privileged token supplied securely.
+- `BDD_VAULT_AUTH_METHOD`: `token` (default) or `approle`.
+- `VAULT_TOKEN`: short-lived, minimally privileged token supplied securely in token mode.
 - `VAULT_CACERT`: optional PEM CA bundle; replaces system roots if supplied.
 - `VAULT_NAMESPACE`: optional Vault namespace.
 - `BDD_VAULT_ALLOW_HTTP_LOOPBACK=1`: explicit local-only HTTP development
   exception for a literal loopback IP (127.0.0.1 or ::1), never a remote host.
 
 TLS verification cannot be disabled; proxies and redirects are disabled.
-Only KV v2 reads are implemented. The client times out after 10 seconds
+Only KV v2 reads and AppRole login are implemented. Each request times out after 10 seconds
 (5-second connect timeout). The two token copies owned by the client are
 zeroized on drop; HTTP-library and OS environment copies are outside that
 guarantee. Upstream tracing is muted during the Vault request; framework
@@ -270,6 +272,7 @@ not print either field:
 
 ```bash
 export VAULT_ADDR=https://vault.example:8200
+export BDD_VAULT_AUTH_METHOD=token
 # For a private CA, set VAULT_CACERT to its verified PEM file.
 read -rs -p 'Vault token: ' VAULT_TOKEN; echo
 export VAULT_TOKEN
@@ -295,6 +298,37 @@ BDD_SSH_INVENTORY=inventory/lab.yml BDD_SSH_LIVE=1 \
   cargo test --locked --test cucumber -- --tags '@linux and @persistent'
 unset VAULT_TOKEN
 ```
+
+### AppRole authentication (v0.6.0)
+
+Keep the same YAML inventory and Vault transport settings. Explicitly select
+AppRole and provide both IDs through the process environment:
+
+```bash
+export BDD_VAULT_AUTH_METHOD=approle
+unset VAULT_TOKEN
+read -rs -p 'Vault Role ID: ' VAULT_ROLE_ID; echo
+read -rs -p 'Vault Secret ID: ' VAULT_SECRET_ID; echo
+export VAULT_ROLE_ID VAULT_SECRET_ID
+# Optional custom AppRole auth mount (default: approle):
+# export BDD_VAULT_APPROLE_MOUNT=bdd-auth
+export BDD_VAULT_MOUNT=secret
+export BDD_VAULT_PATH=network/linux
+cargo test --locked --lib credentials::native_vault::tests::live_kv2_credentials -- --ignored
+unset VAULT_ROLE_ID VAULT_SECRET_ID BDD_VAULT_AUTH_METHOD
+```
+
+The server administrator must provision a minimally privileged AppRole, with
+finite token TTL, appropriate SecretID TTL and sufficient permitted logins.
+On each logical credential lookup the native client logs in at
+`/v1/auth/<mount>/login`, then reads KV v2 with the issued token. It never reads
+the static token in AppRole mode; a failed login cannot fall back. The
+framework clears its token copies after the read (also on cancellation);
+server-side tokens are not revoked by the framework; use short TTLs.
+No token cache, automatic renewal, response wrapping, or server-side revocation
+is implemented in v0.6.0. RoleID and SecretID are held in
+zeroizing strings; upstream library and environment copies are outside that
+guarantee. Use verified TLS outside the explicitly enabled loopback lab.
 
 The example credentials in tests are fictitious. The native client tests
 use a mock HTTP server bound only to loopback; the explicit ignored live
@@ -342,12 +376,29 @@ The Allure report provides:
 - [x] Inventory-to-SSH adaptor integration
 - [x] Concrete vaultrs client, token authentication and TLS configuration
 - [x] Live Vault and inventory-to-SSH qualification (local development lab)
-- [ ] Vault AppRole authentication
+- [x] Vault AppRole login and live AppRole-to-SSH qualification (local development lab)
+- [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Release 0.6.0 adds explicit AppRole authentication in the native Vault
+backend without changing the existing token mode, inventory schema or
+Gherkin steps. Locked CI at `f3d4d78` passed 39 library tests (including
+five AppRole tests; one explicitly ignored live Vault test), 19 offline
+Cucumber scenarios (79 steps) and produced 20 CLI attachments.
+
+Maintainer-reported Ubuntu lab qualification on 2026-12-31: native KV v2
+read via AppRole passed (1/1); AppRole inventory to Linux one-shot and
+persistent password-authenticated SSH passed (2 features, 2 scenarios,
+11 steps, 3 CLI attachments). The static VAULT_TOKEN was unset. The lab
+AppRole used the existing narrowly scoped bdd-read policy, batch tokens
+with 15-minute TTL, and a SecretID limited to ten logins within one hour.
+The live server was a disposable loopback HTTP dev instance. Production
+TLS deployment, persistent Vault storage and token lifecycle extensions
+remain outside this qualification.
 
 Release 0.5.0 adds the async credential-provider architecture, environment-based
 SSH key configuration, native HashiCorp Vault KV v2 password retrieval, and
@@ -389,7 +440,7 @@ and Ubuntu/OpenSSH (1 scenario, 3 steps), reported on 2026-12-31.
 Allure attachments were generated for both live tests.
 
 The interactive PTY does not expose a reliable per-command POSIX exit status.
-Additional vendor profiles, Vault AppRole authentication and HTTP REST remain
+Additional vendor profiles, Vault token lifecycle extensions and HTTP REST remain
 follow-up work.
 
 ## Author
