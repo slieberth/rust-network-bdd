@@ -1,6 +1,7 @@
 use cucumber::{given, when, then};
 use crate::TestWorld;
 use bdd_hello_world::adaptors::ssh::{PersistentSshSession, SshAdaptor, SshProfile};
+use bdd_hello_world::{credentials::{CredentialProviders, EnvironmentCredentialProvider, VaultCredentialProvider, VaultrsBackend}, inventory::{CredentialRef, Inventory}};
 
 pub(super) fn ensure_no_open_session(world: &TestWorld) {
     assert!(
@@ -9,11 +10,34 @@ pub(super) fn ensure_no_open_session(world: &TestWorld) {
     );
 }
 
+/// Inventory is explicitly selected by a Given step or BDD_SSH_INVENTORY.
+/// Legacy environment-only behavior remains when neither is selected.
+pub(super) async fn configured_adaptor(world: &TestWorld, name: &str) -> std::io::Result<SshAdaptor> {
+    let selected = if world.inventory.is_none() {
+        std::env::var_os("BDD_SSH_INVENTORY").map(Inventory::from_file).transpose()
+            .map_err(std::io::Error::other)?
+    } else {
+        None
+    };
+    if let Some(inventory) = world.inventory.as_ref().or(selected.as_ref()) {
+        let host = inventory.resolve(name).map_err(std::io::Error::other)?;
+        let environment = EnvironmentCredentialProvider;
+        // Only the explicitly selected provider may read environment/token data.
+        let vault = if matches!(&host.credentials, CredentialRef::Vault { .. }) {
+            Some(VaultCredentialProvider::new(VaultrsBackend::from_env().map_err(std::io::Error::other)?))
+        } else { None };
+        let providers = CredentialProviders::new(&environment,
+            vault.as_ref().map(|p| p as &dyn bdd_hello_world::credentials::CredentialProvider));
+        SshAdaptor::from_inventory(host, &providers).await
+    } else {
+        SshAdaptor::from_env(SshProfile::parse(name)?)
+    }
+}
+
 #[given(expr = "an SSH connection to {string}")]
 async fn open_connection(world: &mut TestWorld, profile: String) {
     ensure_no_open_session(world);
-    let profile = SshProfile::parse(&profile).expect("Invalid SSH profile");
-    let adaptor = SshAdaptor::from_env(profile).expect("Invalid SSH configuration");
+    let adaptor = configured_adaptor(world, &profile).await.expect("Invalid SSH configuration or credentials");
     let mut session = PersistentSshSession::new().expect("Cannot initialize SSH registry");
     session.open(&adaptor).await.expect("Cannot open SSH connection");
     world.local_shell = None;

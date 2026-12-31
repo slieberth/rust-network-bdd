@@ -2,7 +2,6 @@ use cucumber::{given, when, then};
 
 use crate::TestWorld;
 use bdd_hello_world::adaptors::local_shell::LocalShellAdaptor;
-use bdd_hello_world::adaptors::ssh::{SshAdaptor, SshProfile};
 
 #[given("a local shell adaptor")]
 async fn create_adaptor(world: &mut TestWorld) {
@@ -16,8 +15,7 @@ async fn create_adaptor(world: &mut TestWorld) {
 async fn create_ssh_adaptor(world: &mut TestWorld, profile: String) {
     super::ssh::ensure_no_open_session(world);
     world.persistent_ssh = None;
-    let profile = SshProfile::parse(&profile).expect("Invalid SSH profile");
-    let adaptor = SshAdaptor::from_env(profile).expect("Invalid SSH configuration");
+    let adaptor = super::ssh::configured_adaptor(world, &profile).await.expect("Invalid SSH configuration or credentials");
     world.local_shell = None;
     world.ssh = Some(adaptor);
 }
