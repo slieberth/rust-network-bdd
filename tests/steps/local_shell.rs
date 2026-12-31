@@ -6,12 +6,16 @@ use bdd_hello_world::adaptors::ssh::{SshAdaptor, SshProfile};
 
 #[given("a local shell adaptor")]
 async fn create_adaptor(world: &mut TestWorld) {
+    super::ssh::ensure_no_open_session(world);
+    world.persistent_ssh = None;
     world.ssh = None;
     world.local_shell = Some(LocalShellAdaptor::new());
 }
 
 #[given(expr = "an SSH adaptor for {string}")]
 async fn create_ssh_adaptor(world: &mut TestWorld, profile: String) {
+    super::ssh::ensure_no_open_session(world);
+    world.persistent_ssh = None;
     let profile = SshProfile::parse(&profile).expect("Invalid SSH profile");
     let adaptor = SshAdaptor::from_env(profile).expect("Invalid SSH configuration");
     world.local_shell = None;
@@ -27,9 +31,10 @@ async fn execute_command(
     world.textfsm_records = None;
     world.json_document = None;
 
-    let output = match (&world.local_shell, &world.ssh) {
-        (Some(adaptor), None) => adaptor.get_cli_output(&command).await,
-        (None, Some(adaptor)) => adaptor.get_cli_output(&command).await,
+    let output = match (&world.local_shell, &world.ssh, &world.persistent_ssh) {
+        (Some(adaptor), None, None) => adaptor.get_cli_output(&command).await,
+        (None, Some(adaptor), None) => adaptor.get_cli_output(&command).await,
+        (None, None, Some(session)) => session.get_cli_output(&command).await,
         _ => panic!("Select exactly one command adaptor"),
     }.expect("Command execution failed");
 
