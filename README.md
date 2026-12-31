@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.4.0
+# Rust Network BDD — v0.5.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -17,6 +17,7 @@ interactive Allure reporting.
 - LocalShell adaptor
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
+- Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
 - Regular expression, TextFSM and JSONPath analyzers
 - Generic and data-table-driven validation
 - Interactive Allure reporting
@@ -84,8 +85,8 @@ cargo test --test cucumber -- --tags "@regex"
 The SSH adaptor uses the Rust API (SessionManager, Hybrid completion, verified
 echo, bounded session cleanup). Each command opens its own authenticated PTY.
 The optional persistent-session adaptor below reuses the same PTY via
-SessionRegistry. Additional vendor profiles and YAML host configuration remain
-follow-up work. No automatic privilege change or pager handling is enabled.
+SessionRegistry. Both adaptors support YAML inventory and credential providers.
+Additional vendor profiles remain follow-up work. No automatic privilege change or pager handling is enabled.
 
 Live features are deliberately outside the default Cucumber test directory.
 They require a dedicated authorized unencrypted lab key and independently
@@ -193,7 +194,7 @@ The resolver validates fingerprint syntax, not the authenticity of a
 fingerprint. Independently verify real device fingerprints before connecting.
 The inventory parser itself does not read tokens, environment credentials,
 private keys or Vault. The credential provider and inventory-to-SSH bridge
-below are the v0.5.0 development preview.
+below are available in v0.5.0.
 
 ```bash
 cargo test --locked --lib inventory::
@@ -203,7 +204,7 @@ cargo test --locked --offline --lib inventory::
 cargo test --locked --offline --test cucumber -- --tags @inventory
 ```
 
-## Credential providers (v0.5.0 development preview)
+## Credential providers (v0.5.0)
 
 The object-safe async `CredentialProvider` resolves typed inventory references.
 `EnvironmentCredentialProvider` reads the named username and key-path environment
@@ -337,16 +338,35 @@ The Allure report provides:
 - [x] SSH adaptor (one authenticated session per command)
 - [x] Persistent SSH sessions — qualified in Linux and Zebra-RS lab
 - [x] YAML host dictionary: qualified offline resolver
-- [x] Credential provider interface, environment provider and injectable Vault KV v2 backend contract (development preview)
-- [x] Inventory-to-SSH adaptor integration (development preview; live qualification pending)
-- [x] Concrete vaultrs client, token authentication and TLS configuration (development preview)
-- [ ] Live Vault and inventory-to-SSH qualification
+- [x] Credential provider interface, environment provider and injectable Vault KV v2 backend contract
+- [x] Inventory-to-SSH adaptor integration
+- [x] Concrete vaultrs client, token authentication and TLS configuration
+- [x] Live Vault and inventory-to-SSH qualification (local development lab)
 - [ ] Vault AppRole authentication
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Release 0.5.0 adds the async credential-provider architecture, environment-based
+SSH key configuration, native HashiCorp Vault KV v2 password retrieval, and
+inventory integration for one-shot and persistent SSH sessions. Locked CI at
+`ea5272a` passed 34 library tests (one explicitly ignored live Vault test),
+19 offline Cucumber scenarios (79 steps), and produced 20 CLI attachments.
+Maintainer-reported Ubuntu lab qualification on 2026-12-31:
+
+| Live check | Scenarios | Steps | CLI attachments |
+| --- | ---: | ---: | ---: |
+| Vault inventory, one-shot Linux SSH | 1 | 3 | 1 |
+| Vault inventory, persistent Linux SSH | 1 | 8 | 2 |
+| Environment inventory, both Linux SSH modes | 2 | 11 | 3 |
+
+The explicitly invoked native Vault KV v2 integration test also passed (1/1).
+The live Vault server was a disposable loopback HTTP dev-mode instance;
+production TLS deployment, persistent Vault storage, AppRole and token renewal
+are not live-qualified in this release. No real credentials or tokens belong
+in Git, feature files, or test output.
 
 Release 0.4.0 adds the offline YAML inventory resolver. Locked CI passed
 19 library unit tests (14 inventory tests), 8 features, 19 scenarios (79 steps),
@@ -369,8 +389,8 @@ and Ubuntu/OpenSSH (1 scenario, 3 steps), reported on 2026-12-31.
 Allure attachments were generated for both live tests.
 
 The interactive PTY does not expose a reliable per-command POSIX exit status.
-Credential retrieval, inventory-to-SSH integration, additional
-vendor profiles and HTTP REST remain follow-up work.
+Additional vendor profiles, Vault AppRole authentication and HTTP REST remain
+follow-up work.
 
 ## Author
 
