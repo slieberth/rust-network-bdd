@@ -1,4 +1,4 @@
-@otg @otg_advanced @runtime_variables
+@otg @otg_advanced @runtime_variables @runtime_functions
 Feature: Advanced finite OTG traffic validation
 
   Scenario: Validate parameterized traffic, active rates and a nonzero loss budget
@@ -17,4 +17,6 @@ Feature: Advanced finite OTG traffic validation
     Then runtime variable "tx" should equal JSON "2000"
     And runtime variable "rx" should equal JSON "1995"
     And runtime variable "lost" should equal JSON "5"
+    When I call runtime function "loss_basis_points_ceil" with JSON arguments '[{"var":"tx"},{"var":"rx"}]' into "loss_bps"
+    Then runtime variable "loss_bps" should equal JSON "25"
     When I stop OTG traffic

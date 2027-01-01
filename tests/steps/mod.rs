@@ -11,3 +11,5 @@ pub mod rest;
 pub mod otg;
 
 pub mod variables;
+
+pub mod functions;

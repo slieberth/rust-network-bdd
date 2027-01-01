@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.10.0
+# Rust Network BDD — v0.11.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -23,6 +23,7 @@ interactive Allure reporting.
 - Regular expression, TextFSM and JSONPath analyzers
 - Generic and data-table-driven validation
 - Scenario-local typed runtime variables and opt-in template resolution
+- Allow-listed runtime function dispatcher and typed nested expressions
 - Interactive Allure reporting
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
@@ -864,6 +865,7 @@ The Allure report provides:
 - [x] Rate-window live qualification (Ubuntu ARM64)
 - [ ] Jitter and calibrated throughput benchmark (future scope)
 - [x] Runtime variable store and variable resolver (v0.10.0; offline ARM64 qualification)
+- [x] Runtime function dispatcher and expressions (v0.11.0; offline ARM64 qualification)
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
 - [ ] Web user interface
@@ -930,7 +932,104 @@ cargo test --locked --lib variables::
 cargo test --locked --test cucumber -- --tags @runtime_variables
 ~~~
 
+## Function Dispatcher and Runtime Expressions (v0.11.0)
+
+### BDD-first design principle
+
+Prefer domain-specific, readable Given/When/Then steps implemented in Rust.
+They encapsulate technical computations and express test intent instead of
+implementation details. Runtime variables provide optional cross-adaptor
+data exchange; generic functions and JSON expressions are an escape hatch
+for dynamic scenarios, not a replacement for domain step definitions.
+Do not grow Gherkin into a general-purpose scripting language.
+
+The `functions::FunctionDispatcher` library evaluates explicit, typed JSON
+expressions against the scenario-local `VariableStore`. Expressions do not
+enable implicit template interpolation or execute external code. Results
+are written to the named destination only after successful evaluation.
+An error (including invalid destination) leaves the store unchanged.
+
+Expression grammar:
+
+- Any JSON scalar is a literal; strings are not interpreted as templates.
+- `{"var":"name"}` reads a typed runtime variable.
+- `{"call":"function","args":[...]}` evaluates its argument expressions,
+  then calls an allow-listed function. Unknown keys and bare arrays are rejected.
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `add`, `subtract`, `multiply`, `divide` | two JSON integers | checked integer (division truncates toward zero) |
+| `concat` | 1–32 strings | joined string |
+| `trim`, `upper`, `lower` | one string | Unicode string transform |
+| `to_integer` | one decimal integer string | checked integer |
+| `equals` | two scalars | JSON value equality, no type coercion |
+| `loss_basis_points_ceil` | TX and RX unsigned integers | integer basis points, rounded **up** |
+| `ipv4_in_subnet` | IPv4 address and IPv4 CIDR strings | boolean |
+
+Integer operations preserve the full range from i64::MIN to u64::MAX.
+Floating-point arithmetic is deliberately not included; non-integer numeric
+arguments to arithmetic fail. Loss requires TX > 0 and RX <= TX and uses
+exact u128 arithmetic; rounding upward means that a positive fractional
+basis point is not silently discarded. The OTG adaptor's exact loss-budget
+assertion remains the authority for comparing raw counters. IPv4 membership
+uses the prefix mask (host bits in the CIDR address are ignored), including
+/0 and /32. IPv6 and more network functions are follow-up work.
+
+The dispatcher has no access to the shell, filesystem, network, environment
+or credential providers. It rejects unknown functions, wrong arity, wrong
+types, integer overflow and division by zero. Expressions have at most 128
+nodes, a maximum depth of 16 (root at zero), 32 arguments per call and a
+64 KiB UTF-8 string limit. Resolved values remain subject to the existing
+runtime variable trust boundary when passed to commands or request paths.
+
+~~~gherkin
+@runtime_functions
+Feature: Calculate and reuse traffic loss
+
+  Scenario: Calculate missing frames from typed counters
+    Given runtime variable resolution is enabled
+    And runtime variable "tx" is JSON "2000"
+    And runtime variable "rx" is JSON "1995"
+    When I call runtime function "subtract" with JSON arguments '[{"var":"tx"},{"var":"rx"}]' into "lost"
+    Then runtime variable "lost" should equal JSON "5"
+    When I evaluate runtime expression '{"call":"multiply","args":[{"var":"lost"},2]}' into "double_loss"
+    Then runtime variable "double_loss" should equal JSON "10"
+    And runtime template "lost=${lost}" should resolve to "lost=5"
+~~~
+
+The explicit function step accepts a JSON array of argument expressions.
+The expression step accepts a full scalar, variable reference or nested
+function call. Neither requires template opt-in; enabling it is needed only
+for interpolation in the existing command and assertion steps.
+
+~~~bash
+cargo test --locked --lib functions::
+cargo test --locked --test cucumber -- --tags @runtime_functions
+~~~
+
 ## Project Status
+
+Release 0.11.0 adds the allow-listed Function Dispatcher and typed,
+bounded runtime expressions with checked integer arithmetic, text
+transformation, IPv4 prefix checks and conservative integer traffic loss
+basis points. Domain-specific BDD step definitions remain the preferred
+interface; expressions are optional.
+
+Locked GitHub Actions [push #79](https://github.com/slieberth/rust-network-bdd/actions/runs/53101032519)
+and [pull request #80](https://github.com/slieberth/rust-network-bdd/actions/runs/53101052828)
+passed on implementation commit `bd9f9b5`. Maintainer-reported Ubuntu ARM64
+offline qualification on 2027-01-01:
+
+| Check | Passed | Formatted Allure attachments |
+| --- | ---: | ---: |
+| Runtime function library tests | 8/8 | — |
+| Runtime function Cucumber tests | 5 scenarios, 48 steps | 5 |
+| Full library regression | 71 passed, 1 intentionally ignored Vault live test | — |
+| Full Cucumber regression | 15 features, 35 scenarios, 220 steps | 51 |
+
+No new dependencies. The release is qualified against local CLI, fixtures
+and loopback REST/OTG mocks; new live variable or function workflows are not
+claimed. The existing unused OTG mock helper warning is non-blocking.
 
 Release 0.10.0 adds typed, scenario-local runtime variables, result extraction
 from stdout, regex, TextFSM, JSONPath and completed OTG counters, and opt-in
