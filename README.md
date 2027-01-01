@@ -9,6 +9,172 @@ The project combines Gherkin-based test specifications
 with modular network adaptors, output analyzers and
 interactive Allure reporting.
 
+## Quick Start
+
+Install and run Rust Network BDD on a Linux test workstation or server.
+The following steps use Ubuntu 24.04 LTS and Bash. The first test run is
+offline with respect to network devices: no CML instance, traffic generator,
+SSH credentials or Vault server is required. Internet access is needed to
+download the toolchains and project dependencies.
+
+### 1. Install system dependencies
+
+```bash
+sudo apt update
+sudo apt install -y git build-essential pkg-config libssl-dev \
+  curl ca-certificates cmake clang jq
+```
+
+### 2. Install Rust and Cargo
+
+Use the current stable Rust toolchain from [rustup](https://rustup.rs/).
+The project uses Rust edition 2024; the original Ubuntu 24.04 Rust 1.75
+package is too old. Accept the default rustup installation when prompted.
+
+```bash
+curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh
+source "$HOME/.cargo/env"
+rustup default stable
+rustc --version
+cargo --version
+```
+
+### 3. Install Node.js 24 and npm
+
+Node.js is used for Allure reporting. Node.js 24 is also used in CI.
+Install it using [nvm](https://github.com/nvm-sh/nvm):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/nvm-sh/nvm/v0.40.7/install.sh | bash
+export NVM_DIR="$HOME/.nvm"
+source "$NVM_DIR/nvm.sh"
+nvm install 24
+nvm alias default 24
+nvm use 24
+node --version
+npm --version
+```
+
+If Rust or Node is not found in a new terminal, reload the corresponding
+environment script or open a fresh Bash login session.
+
+### 4. Clone and build the framework
+
+```bash
+git clone https://github.com/slieberth/rust-network-bdd.git
+cd rust-network-bdd
+npm ci
+cargo build --locked
+```
+
+Cargo fetches the pinned Rust dependencies, including
+`router-connect-rs`. npm installs the locked Allure dependencies locally.
+No separate installation of the SSH library or global Allure CLI is needed.
+
+### 5. Verify the installation
+
+Run from the repository root in a shell without live endpoint opt-ins or custom suite settings:
+
+```bash
+unset BDD_SSH_LIVE BDD_REST_LIVE BDD_OTG_LIVE BDD_SSH_CLEANUP_FAILURE
+unset BDD_FEATURE_PATH BDD_ALLURE_RESULTS_DIR
+cargo test --locked --lib
+cargo test --locked --test cucumber
+bash scripts/check-runner.sh
+```
+
+Reference results from the maintainer's Ubuntu 24.04.5 LTS x86_64 installation
+on 2027-01-01 (v1.0.0, Rust/Cargo 1.101.0, Node.js 24.24.0, npm 11.21.3):
+
+| Check | Result |
+| --- | --- |
+| Library tests | 71 passed, 0 failed, 1 intentionally ignored live Vault test |
+| Cucumber tests | 15 features, 35 scenarios, 220 steps; all passed |
+| Formatted Allure CLI attachments | 51 |
+| Runner contract checks | 9/9 passed |
+
+The runner contract includes deliberately failing scenarios and verifies that
+the runner reports failures and enforces live endpoint guards correctly.
+Its final summary should report all nine checks passed.
+
+### 6. View the test report
+
+```bash
+npx --no-install allure generate allure-results --clean
+npx --no-install allure open allure-report --port 8088
+```
+
+Open the URL printed by Allure in a browser. On a headless server, use an SSH
+local port forward to reach the report from your workstation rather than
+exposing it to the Internet. Cucumber JSON remains available in
+`allure-results/cucumber.json`. See [Allure Reporting](#allure-reporting)
+for report archiving and PDF limitations.
+
+## Use Cases
+
+Start with the included offline example. Additional real-lab use cases can be
+added below without changing the installation procedure.
+
+### Use Case 01 — Validate BGP output using a local shell
+
+**Objective:** learn the Gherkin workflow and validate a BGP state using
+positive and negative regular-expression assertions. This simulates CLI output;
+it does not establish a real BGP session or need a router.
+
+Run the included example by tag:
+
+```bash
+cargo test --locked --test cucumber -- --tags @regex
+```
+
+The feature uses these reusable steps:
+
+```gherkin
+@regex
+Feature: BGP validation
+
+  Scenario: Validate simulated BGP session output
+    Given a local shell adaptor
+    When I execute command "echo 'BGP state = Established'"
+    Then stdout should match "BGP state.*Established"
+    And stdout should not match "Idle|Active"
+```
+
+**Write your own test:** save the feature above as
+`lab-features/bgp.feature` (create the directory first), then run it
+independently of the bundled regression suite:
+
+```bash
+mkdir -p lab-features
+# Save the Gherkin example as lab-features/bgp.feature before running:
+run_dir="lab-results/$(date -u +%Y%m%dT%H%M%SZ)-bgp"
+BDD_FEATURE_PATH=lab-features/bgp.feature \
+BDD_ALLURE_RESULTS_DIR="$run_dir" \
+cargo test --locked --test cucumber -- --tags @regex
+
+npx --no-install allure generate "$run_dir" --clean -o "$run_dir/report"
+npx --no-install allure open "$run_dir/report" --port 8088
+```
+
+User-owned feature files and per-run results in these directories are ignored
+by Git. A failed assertion produces a nonzero process exit status.
+
+### Continue with a live network lab
+
+For the next steps, use authorized lab endpoints and private inventories.
+Read the relevant guide:
+
+- [Run your own network tests](#run-your-own-network-tests-v100)
+- [SSH live tests](#ssh-live-tests) and [persistent SSH sessions](#persistent-ssh-sessions)
+- [YAML inventory](#yaml-inventory-resolver) and [credential providers](#credential-providers)
+- [HTTP/REST testing](#native-http--rest-adaptor-v070)
+- [OTG traffic testing](#native-open-traffic-generator-otg-adaptor-v080)
+
+Live tests require an explicit opt-in and trusted authentication material.
+Never commit private keys, passwords, tokens or sensitive reports. Linux and
+Zebra-RS SSH profiles are currently qualified; other network operating systems
+require separate qualification.
+
 ## Use case and architecture
 
 Rust Network BDD is designed for multivendor network testing, with a focus on
@@ -97,48 +263,6 @@ that CLI rather than requiring a separate execution REST API or web frontend.
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
 - Custom feature suites, live endpoint opt-ins and isolated Allure result directories
-
-## Example
-
-```gherkin
-@regex
-Feature: BGP validation
-
-  Scenario: Validate simulated BGP session output
-    Given a local shell adaptor
-    When I execute command "echo 'BGP state = Established'"
-    Then stdout should match "BGP state.*Established"
-    And stdout should not match "Idle|Active"
-```
-
-## Installation
-
-### Prerequisites
-
-- Rust and Cargo
-- Node.js and npm
-- Linux
-
-### Install Dependencies
-
-```bash
-npm ci
-cargo build
-```
-
-## Test Execution
-
-Execute all scenarios:
-
-```bash
-cargo test --test cucumber
-```
-
-Execute selected scenarios using tags:
-
-```bash
-cargo test --test cucumber -- --tags "@regex"
-```
 
 ## SSH live tests
 
@@ -1196,6 +1320,9 @@ hardware qualification is claimed for 1.0.0. Static PDF export and
 Jira/Xray integration are follow-up requirements.
 
 
+<details>
+<summary>Previous release qualification and development history</summary>
+
 Release 0.11.0 adds the allow-listed Function Dispatcher and typed,
 bounded runtime expressions with checked integer arithmetic, text
 transformation, IPv4 prefix checks and conservative integer traffic loss
@@ -1334,6 +1461,8 @@ Allure attachments were generated for both live tests.
 The interactive PTY does not expose a reliable per-command POSIX exit status.
 Additional vendor profiles, Vault token lifecycle extensions and HTTP REST remain
 follow-up work.
+
+</details>
 
 ## Author
 
