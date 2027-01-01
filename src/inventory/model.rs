@@ -12,6 +12,7 @@ pub enum Adaptor {
 pub enum Platform {
     Linux,
     ZebraRs,
+    Ios,
 }
 
 /// References only. Actual credentials are never loaded by the inventory.
@@ -20,6 +21,7 @@ pub enum Platform {
 pub enum CredentialRef {
     Vault { mount: String, path: String },
     Environment { username_env: String, key_env: String },
+    EnvironmentPassword { username_env: String, password_env: String },
 }
 
 impl CredentialRef {
@@ -27,6 +29,7 @@ impl CredentialRef {
         match self {
             Self::Vault { .. } => "vault",
             Self::Environment { .. } => "environment",
+            Self::EnvironmentPassword { .. } => "environment-password",
         }
     }
 }
@@ -47,6 +50,7 @@ pub struct ResolvedHost {
     pub port: u16,
     pub adaptor: Adaptor,
     pub platform: Platform,
+    pub prepare: bool,
     pub connect_timeout: u64,
     pub host_fingerprint: String,
     pub credentials: CredentialRef,
@@ -60,6 +64,7 @@ pub(super) struct HostVars {
     pub port: Option<u16>,
     pub adaptor: Option<Adaptor>,
     pub platform: Option<Platform>,
+    pub prepare: Option<bool>,
     pub connect_timeout: Option<u64>,
     pub host_fingerprint: Option<String>,
     pub credentials: Option<CredentialRef>,

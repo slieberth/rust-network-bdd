@@ -1,0 +1,16 @@
+# Copy to ios.local.yml and replace the example address and fingerprint.
+all:
+  vars:
+    adaptor: ssh
+    platform: ios
+    port: 22
+    connect_timeout: 10
+    prepare: true
+  hosts:
+    R1:
+      host: 192.0.2.10
+      host_fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      credentials:
+        provider: environment-password
+        username_env: BDD_IOS_USERNAME
+        password_env: BDD_IOS_PASSWORD

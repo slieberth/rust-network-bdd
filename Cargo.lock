@@ -225,7 +225,7 @@ dependencies = [
 
 [[package]]
 name = "bdd-hello-world"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.22.1",
  "cucumber",
@@ -2433,8 +2433,8 @@ dependencies = [
 
 [[package]]
 name = "router-connect-rs"
-version = "1.0.0"
-source = "git+https://github.com/slieberth/router-connect-rs?tag=v1.0.0#f2034bafa52c724138247c4239d64983b50d7363"
+version = "1.1.0"
+source = "git+https://github.com/slieberth/router-connect-rs?tag=v1.1.0#7278af26dcb1eaaedb11ec0e9117f6183c3ad3f1"
 dependencies = [
  "anyhow",
  "clap",

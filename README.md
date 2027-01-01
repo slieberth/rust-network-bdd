@@ -1,4 +1,4 @@
-# Rust Network BDD — v1.0.0
+# Rust Network BDD — v1.1.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -58,7 +58,7 @@ flowchart TD
   measurements.
 - **Authentication:** inventory references resolve through environment or
   HashiCorp Vault credential providers. Vault KV v2 supplies username/password
-  credentials using token or AppRole authentication; SSH keys can be referenced
+  credentials using token or AppRole authentication; SSH keys or passwords can be referenced
   through the environment. REST and OTG share the same HTTP authentication
   mechanism.
 - **Test data:** analyzers extract values from command output and JSON responses.
@@ -86,7 +86,7 @@ that CLI rather than requiring a separate execution REST API or web frontend.
 - LocalShell adaptor
 - Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
 - Native OTG adaptor (parameterized finite traffic, control state, port/flow counters, active rate samples and exact loss thresholds)
-- Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
+- Native SSH adaptor using `router-connect-rs` v1.1.0 (Linux, Zebra-RS and Cisco IOS XE live-qualified)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
 - Regular expression, TextFSM and JSONPath analyzers
@@ -100,10 +100,117 @@ that CLI rather than requiring a separate execution REST API or web frontend.
 
 ## Use Cases
 
-Start with the included offline example. Additional real-lab use cases can be
-added below without changing the installation procedure.
+Use Case 01 runs against an authorized real or virtual Cisco device. Follow
+the [Quick Start](#quick-start) first to install the framework. Use Case 02
+is an offline example if no network device is available.
 
-### Use Case 01 — Validate BGP output using a local shell
+### Use Case 01 — Cisco IOS XE: SSH login and software version validation
+
+**Objective:** log in to a Cisco IOS XE device, execute `show version`,
+verify the expected software version and close the SSH session. The second
+scenario validates the same version via a one-shot SSH command.
+
+**Validated environment:** Cisco IOL (IOS XE 26.02.1), Cisco Modeling Labs
+2.11, Ubuntu 24.04.5 LTS x86_64. Both SSH modes passed the live qualification.
+
+#### Feature file
+
+[`examples/cisco-ios/show-version.feature`](examples/cisco-ios/show-version.feature)
+
+```gherkin
+@cisco @ssh @version
+Feature: Cisco IOS XE version validation
+
+  Scenario: Verify IOS XE 26.02.1 using an explicit SSH session
+    Given an SSH connection to "R1"
+    Then the SSH connection should be ready
+    When I execute command "show version"
+    Then stdout should match "Cisco IOS Software"
+    And stdout should match "Version 26[.]02[.]1,"
+    When I close the SSH connection
+    Then the SSH connection should be closed
+
+  Scenario: Verify IOS XE 26.02.1 using a one-shot SSH command
+    Given an SSH adaptor for "R1"
+    When I execute command "show version"
+    Then stdout should match "Version 26[.]02[.]1,"
+```
+
+#### Configure the lab inventory
+
+Connect the CML IOL management interface to the external connector so the
+test workstation can reach the device via SSH. Use an authorized lab user
+with SSH access to the EXEC prompt. Copy the example inventory only if
+a private override does not already exist:
+
+```bash
+test -f inventory/ios.local.yml || cp inventory/ios.example.yml inventory/ios.local.yml
+nano inventory/ios.local.yml
+```
+
+Replace the example IP address and fingerprint with the actual lab values.
+Independently verify the device's SSH host-key fingerprint before connecting.
+The inventory has this structure (illustrative values only):
+
+```yaml
+all:
+  vars:
+    adaptor: ssh
+    platform: ios
+    port: 22
+    connect_timeout: 10
+    prepare: true
+  hosts:
+    R1:
+      host: 192.0.2.10
+      host_fingerprint: "SHA256:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+      credentials:
+        provider: environment-password
+        username_env: BDD_IOS_USERNAME
+        password_env: BDD_IOS_PASSWORD
+```
+
+`prepare: true` opts in to session-local terminal preparation in both SSH
+modes (`terminal length 0` and `terminal width 200`); it requires an EXEC
+prompt and does not elevate privileges. Omit the field to disable preparation.
+Vault KV v2 remains an alternative to the environment password provider.
+
+#### Run the feature and view the result
+
+```bash
+export BDD_IOS_USERNAME=tester
+read -rs -p "IOS password: " BDD_IOS_PASSWORD; echo
+export BDD_IOS_PASSWORD
+BDD_FEATURE_PATH=examples/cisco-ios/show-version.feature \
+BDD_SSH_INVENTORY=inventory/ios.local.yml BDD_SSH_LIVE=1 \
+BDD_ALLURE_RESULTS_DIR=lab-results/cisco-ios \
+  cargo test --locked --test cucumber -- --tags @cisco
+unset BDD_IOS_PASSWORD
+
+npx --no-install allure generate lab-results/cisco-ios \
+  --clean -o allure-report/cisco-ios
+```
+
+Expected for IOS XE 26.02.1: **2 scenarios, 10 steps, 2 CLI attachments**.
+Adjust the expected version in a private copy of the feature for another
+release. For a remote Linux host, serve the HTML report locally:
+
+```bash
+python3 -m http.server 8088 --bind 127.0.0.1 --directory allure-report
+```
+
+Then, in a terminal on the workstation (replace the login and host):
+
+```bash
+ssh -N -L 18088:127.0.0.1:8088 user@lab-host
+```
+
+Open `http://localhost:18088/cisco-ios/` in your workstation browser.
+The report includes the CLI payload and scenario durations. Keep the private
+inventory, passwords and sensitive reports out of Git. The sample live
+feature is outside the default offline regression suite.
+
+### Use Case 02 — Validate BGP output using a local shell
 
 **Objective:** learn the Gherkin workflow and validate a BGP state using
 positive and negative regular-expression assertions. This simulates CLI output;
@@ -159,8 +266,8 @@ Read the relevant guide:
 - [OTG traffic testing](#native-open-traffic-generator-otg-adaptor-v080)
 
 Live tests require an explicit opt-in and trusted authentication material.
-Never commit private keys, passwords, tokens or sensitive reports. Linux and
-Zebra-RS SSH profiles are currently qualified; other network operating systems
+Never commit private keys, passwords, tokens or sensitive reports. Linux,
+Zebra-RS and Cisco IOS XE (IOL 26.02.1) SSH profiles are currently qualified; other network operating systems
 require separate qualification.
 
 ## Quick Start
@@ -270,10 +377,11 @@ The SSH adaptor uses the Rust API (SessionManager, Hybrid completion, verified
 echo, bounded session cleanup). Each command opens its own authenticated PTY.
 The optional persistent-session adaptor below reuses the same PTY via
 SessionRegistry. Both adaptors support YAML inventory and credential providers.
-Additional vendor profiles remain follow-up work. No automatic privilege change or pager handling is enabled.
+Cisco IOS XE supports explicitly opted-in terminal preparation via the inventory.
+No automatic privilege change is enabled; other vendor profiles remain follow-up work.
 
 Live features are deliberately outside the default Cucumber test directory.
-They require a dedicated authorized unencrypted lab key and independently
+They require dedicated authorized SSH credentials and an independently
 verified host fingerprint. Do not commit keys, passwords or sensitive output.
 The existing stdout-based analyzers and Allure attachments are reused: use
 only non-sensitive read-only commands or ephemeral test-shell variables. PTY output
@@ -363,9 +471,11 @@ not a usable SSH configuration. A local `inventory/lab.yml` or
 Supported schema: one root `all` group, nested `children`, group `vars`,
 and `hosts` maps with optional per-host overrides (null means no overrides).
 Group names are globally unique; hosts can belong to multiple groups.
-Only the documented connection fields and Linux/Zebra-RS SSH profiles are
-accepted. Credentials are atomic typed references: `vault` (mount/path)
-or `environment` (username/key environment variable names).
+Only documented connection fields and the Linux, Zebra-RS and IOS SSH profiles
+are accepted. Credentials are atomic typed references: `vault` (mount/path),
+`environment` (username/key environment variable names), or
+`environment-password` (username/password environment variable names).
+The optional `prepare` boolean defaults to false and may only be enabled for IOS.
 
 Precedence: built-in defaults (SSH, port 22, timeout 10s), root vars, deeper
 groups, then explicit host vars. Equal-depth groups or repeated host
@@ -391,8 +501,8 @@ cargo test --locked --offline --test cucumber -- --tags @inventory
 ## Credential providers
 
 The object-safe async `CredentialProvider` resolves typed inventory references.
-`EnvironmentCredentialProvider` reads the named username and key-path environment
-variables without loading key files. `VaultCredentialProvider<B>` provides the
+`EnvironmentCredentialProvider` reads the named username and key-path or
+password environment variables without loading key files. `VaultCredentialProvider<B>` provides the
 KV v2 lookup contract against an injected `VaultKv2Backend`, with mock coverage
 for mount/path, password credentials and sanitized error mapping. The pinned
 `vaultrs` 0.8.0 client now supplies `VaultrsBackend`, selected only for Vault
@@ -1054,7 +1164,7 @@ network test results, including failed test runs.
 - [x] Data table driven validation
 - [x] JSONPath analyzer
 - [x] SSH adaptor (one authenticated session per command)
-- [x] Persistent SSH sessions — qualified in Linux and Zebra-RS lab
+- [x] Persistent SSH sessions — qualified in Linux, Zebra-RS and Cisco IOS XE labs
 - [x] YAML host dictionary: qualified offline resolver
 - [x] Credential provider interface, environment provider and injectable Vault KV v2 backend contract
 - [x] Inventory-to-SSH adaptor integration
@@ -1079,6 +1189,7 @@ network test results, including failed test runs.
 - [ ] Web user interface (future scope)
 - [x] GitHub Actions integration
 - [x] v1.0.0 release hardening (locked CI and offline ARM64 qualification passed)
+- [x] Cisco IOS XE integration and CML live qualification (v1.1.0)
 
 ## Runtime Variable Store and Variable Resolver (v0.10.0)
 
@@ -1278,9 +1389,9 @@ Abrupt process termination is not a guarantee of remote cleanup; manually
 verify state when needed. Commands, output and feature literals may be
 attached to the report; do not include passwords, tokens or sensitive data.
 
-The currently qualified SSH profiles are Linux and Zebra-RS. Cisco,
-Juniper and other proprietary network OS driver qualification remains
-follow-up work. OTG traffic is live-qualified on the dedicated Keysight
+The currently BDD-live-qualified SSH profiles are Linux, Zebra-RS and
+Cisco IOS XE (IOL 26.02.1 in CML 2.11). Juniper and other network OS driver
+qualification remains follow-up work. OTG traffic is live-qualified on the dedicated Keysight
 Ixia-c lab, not on all vendors or physical line-rate hardware. REST and
 OTG endpoints require the existing transport security configuration.
 
@@ -1296,6 +1407,28 @@ opt-in guards. These intentionally failing features are outside the default
 regression directory and use no external devices.
 
 ## Project Status
+
+Version 1.1.0 integrates Cisco IOS XE via `router-connect-rs` v1.1.0
+and adds optional IOS session preparation and an explicit environment-password
+credential reference. The maintainer's live qualification on 2027-01-01
+used CML 2.11, Cisco IOL IOS XE 26.02.1 and Ubuntu 24.04.5 LTS x86_64.
+
+| Check | Result |
+| --- | --- |
+| Library regression | 74 passed, 0 failed, 1 intentionally ignored live Vault test |
+| Persistent and one-shot IOS SSH | 2 scenarios, 10 steps passed |
+| CLI attachments | 2 positive test attachments |
+| Invalid IOS command | Expected failure, exit status 1; after-hook closed 1 SSH session |
+| Allure HTML report | Both positive scenarios visible, 100% passed |
+| Implementation CI | [Run #99](https://github.com/slieberth/rust-network-bdd/actions/runs/53164324574), passed on `6fd4a70` |
+
+See the [v1.1.0 release notes](docs/releases/v1.1.0.md) for scope and
+reproduction instructions. No qualification is claimed for physical Catalyst
+hardware or other IOS XE releases. Static PDF export and Jira/Xray integration
+remain follow-up requirements.
+
+<details>
+<summary>Previous release qualification and development history</summary>
 
 Release 1.0.0 enables execution of customer-owned Gherkin features with
 existing Cucumber JSON and Allure reporting, isolated result directories,
@@ -1318,10 +1451,6 @@ Existing live qualification for Linux/Zebra-RS SSH, BNG Blaster REST,
 Vault and Keysight Ixia-c remains documented below. No new live
 hardware qualification is claimed for 1.0.0. Static PDF export and
 Jira/Xray integration are follow-up requirements.
-
-
-<details>
-<summary>Previous release qualification and development history</summary>
 
 Release 0.11.0 adds the allow-listed Function Dispatcher and typed,
 bounded runtime expressions with checked integer arithmetic, text

@@ -195,3 +195,19 @@ fn invalid_host_anywhere_prevents_partial_inventory() {
     assert_eq!(Inventory::from_yaml(&input).unwrap_err(),
         InventoryError::InvalidField { host: "r2".into(), field: "port" });
 }
+
+#[test]
+fn ios_inventory_preparation_and_password_reference_are_explicit() {
+    let source = include_str!("../../inventory/ios.example.yml");
+    let inv = Inventory::from_yaml(source).unwrap();
+    let host = inv.resolve("R1").unwrap();
+    assert_eq!(host.platform, Platform::Ios);
+    assert!(host.prepare);
+    assert_eq!(host.credentials.provider(), "environment-password");
+    let without_prepare = Inventory::from_yaml(&source.replace("    prepare: true\n", "")).unwrap();
+    assert!(!without_prepare.resolve("R1").unwrap().prepare);
+    assert!(Inventory::from_yaml(&source.replace("platform: ios", "platform: linux")).is_err());
+    assert!(Inventory::from_yaml(&source.replace("BDD_IOS_PASSWORD", "BAD-NAME")).is_err());
+    assert!(Inventory::from_yaml(&source.replace("BDD_IOS_PASSWORD", "BDD_IOS_USERNAME")).is_err());
+    assert!(Inventory::from_yaml(&source.replace("password_env: BDD_IOS_PASSWORD", "password: fixture")).is_err());
+}

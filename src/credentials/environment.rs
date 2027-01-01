@@ -18,16 +18,28 @@ impl EnvironmentCredentialProvider {
         reference: &CredentialRef,
         mut read: impl FnMut(&str) -> Option<OsString>,
     ) -> Result<Credentials, CredentialError> {
-        let CredentialRef::Environment { username_env, key_env } = reference else {
-            return Err(CredentialError::WrongProvider);
-        };
-        if !valid_env(username_env) || !valid_env(key_env) {
-            return Err(CredentialError::InvalidCredential);
+        match reference {
+            CredentialRef::Environment { username_env, key_env } => {
+                if !valid_env(username_env) || !valid_env(key_env) {
+                    return Err(CredentialError::InvalidCredential);
+                }
+                let username = read(username_env).ok_or(CredentialError::MissingCredential)?
+                    .into_string().map_err(|_| CredentialError::InvalidCredential)?;
+                let key = read(key_env).ok_or(CredentialError::MissingCredential)?;
+                Credentials::private_key(username, PathBuf::from(key))
+            }
+            CredentialRef::EnvironmentPassword { username_env, password_env } => {
+                if !valid_env(username_env) || !valid_env(password_env) || username_env == password_env {
+                    return Err(CredentialError::InvalidCredential);
+                }
+                let username = read(username_env).ok_or(CredentialError::MissingCredential)?
+                    .into_string().map_err(|_| CredentialError::InvalidCredential)?;
+                let password = read(password_env).ok_or(CredentialError::MissingCredential)?
+                    .into_string().map_err(|_| CredentialError::InvalidCredential)?;
+                Credentials::password(username, password)
+            }
+            _ => Err(CredentialError::WrongProvider),
         }
-        let username = read(username_env).ok_or(CredentialError::MissingCredential)?
-            .into_string().map_err(|_| CredentialError::InvalidCredential)?;
-        let key = read(key_env).ok_or(CredentialError::MissingCredential)?;
-        Credentials::private_key(username, PathBuf::from(key))
     }
 }
 
