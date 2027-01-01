@@ -863,7 +863,7 @@ The Allure report provides:
 - [x] Bounded multi-sample rate window and Allure sample summary (v0.9.0)
 - [x] Rate-window live qualification (Ubuntu ARM64)
 - [ ] Jitter and calibrated throughput benchmark (future scope)
-- [x] Runtime variable store and variable resolver (v0.10.0; validation pending)
+- [x] Runtime variable store and variable resolver (v0.10.0; offline ARM64 qualification)
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
 - [ ] Web user interface
@@ -881,7 +881,7 @@ and null); arrays and objects are rejected. Integer counters retain their full
 invalid name or unclosed placeholder is an error, never an empty substitution.
 
 `${name}` interpolation is single-pass; values containing placeholders are
-not expanded recursively. `${name}` yields literal `${name}`.
+not expanded recursively. `$${name}` yields literal `${name}`.
 `Given runtime variable resolution is enabled` opts the scenario into
 resolution for command text (local shell, one-shot/persistent SSH), REST
 request paths, stdout/stderr exact expected strings, REST JSONPath exact
@@ -932,8 +932,26 @@ cargo test --locked --test cucumber -- --tags @runtime_variables
 
 ## Project Status
 
-Development for 0.10.0 adds runtime variable capture and opt-in resolution;
-release qualification is pending.
+Release 0.10.0 adds typed, scenario-local runtime variables, result extraction
+from stdout, regex, TextFSM, JSONPath and completed OTG counters, and opt-in
+resolution for command text, REST paths and supported validation expectations.
+
+Locked GitHub Actions [push #72](https://github.com/slieberth/rust-network-bdd/actions/runs/53098799771)
+and [pull request #73](https://github.com/slieberth/rust-network-bdd/actions/runs/53098817598)
+passed on implementation commit `897fc4b`. Maintainer-reported Ubuntu ARM64
+offline qualification on 2027-01-01:
+
+| Check | Passed | Formatted Allure attachments |
+| --- | ---: | ---: |
+| Runtime variable library tests | 7/7 | — |
+| Runtime variable Cucumber tests | 6 scenarios, 62 steps | 15 |
+| Full library regression | 63 passed, 1 intentionally ignored Vault live test | — |
+| Full Cucumber regression | 14 features, 31 scenarios, 188 steps | 49 |
+
+No additional dependencies. The new cross-adaptor functionality was tested
+using local commands, fixtures and loopback REST/OTG mocks; live SSH, REST
+and physical OTG variable workflows are not newly qualified in this release.
+The existing unused OTG mock helper warning is non-blocking.
 
 Release 0.9.0 adds advanced traffic validation: parameterized finite flows,
 exact frame-loss budgets, active rate samples and bounded multi-sample windows,
