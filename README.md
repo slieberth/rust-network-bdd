@@ -954,7 +954,7 @@ network test results, including failed test runs.
 - [ ] Xray integration (deferred; use existing Cucumber JSON and Allure for v1.0.0)
 - [ ] Web user interface (future scope)
 - [x] GitHub Actions integration
-- [x] v1.0.0 release hardening (qualification pending)
+- [x] v1.0.0 release hardening (locked CI and offline ARM64 qualification passed)
 
 ## Runtime Variable Store and Variable Resolver (v0.10.0)
 
@@ -1173,9 +1173,27 @@ regression directory and use no external devices.
 
 ## Project Status
 
-Development for 1.0.0 focuses on safe execution of customer-owned Gherkin
-features with existing Cucumber JSON and Allure reporting. Release
-qualification is pending.
+Release 1.0.0 enables execution of customer-owned Gherkin features with
+existing Cucumber JSON and Allure reporting, isolated result directories,
+explicit live endpoint opt-ins, serialized custom/live scenarios and
+strict failure handling.
+
+Locked GitHub Actions [push #89](https://github.com/slieberth/rust-network-bdd/actions/runs/53131381996)
+and [pull request #90](https://github.com/slieberth/rust-network-bdd/actions/runs/53131386496)
+passed on `08ccc8d`. Maintainer-reported Ubuntu ARM64 offline qualification
+on 2027-01-01:
+
+| Check | Result |
+| --- | --- |
+| Library regression | 71 passed, 0 failed, 1 intentionally ignored live Vault test |
+| Cucumber regression | 15 features, 35 scenarios, 220 steps; all passed |
+| Formatted Allure CLI attachments | 51 |
+| Runner contracts | 9/9 passed |
+
+Existing live qualification for Linux/Zebra-RS SSH, BNG Blaster REST,
+Vault and Keysight Ixia-c remains documented below. No new live
+hardware qualification is claimed for 1.0.0. Static PDF export and
+Jira/Xray integration are follow-up requirements.
 
 
 Release 0.11.0 adds the allow-listed Function Dispatcher and typed,
