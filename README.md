@@ -9,6 +9,160 @@ The project combines Gherkin-based test specifications
 with modular network adaptors, output analyzers and
 interactive Allure reporting.
 
+## Use case and architecture
+
+Rust Network BDD is designed for multivendor network testing, with a focus on
+real network hardware and end-to-end service validation. Test engineers and
+CI/CD pipelines execute Gherkin feature files against an authorized physical
+or virtual lab. YAML inventories select the devices, API endpoints and
+traffic controllers without embedding credentials in test specifications.
+
+```mermaid
+flowchart TD
+    CLI["Network test engineer / CLI"] --> RUN["Cucumber BDD Runner"]
+    CI["CI/CD - Jenkins / GitHub Actions"] --> RUN
+    G["Network Test Features - Gherkin"] --> RUN
+
+    RUN --> STEP["Rust Step Definitions"]
+    INV["YAML Inventories"] --> STEP
+    STEP <--> VAR["Runtime Variables<br/>Store, Resolver and Functions"]
+    STEP <--> ANA["Output Analyzers<br/>Regex, TextFSM, JSONPath"]
+
+    VAULT["HashiCorp Vault<br/>KV v2 Credential Store"] -->|Token or AppRole login and lookup| AUTH["Credential Providers"]
+    ENV["Environment Credentials"] --> AUTH
+
+    STEP --> SSH["SSH"]
+    STEP --> REST["REST / HTTP"]
+    STEP --> OTG["OTG"]
+    STEP --> SHELL["Local Shell"]
+    AUTH --> SSH
+    AUTH --> REST
+    AUTH --> OTG
+
+    SSH --> DUT["Network Elements / Systems under Test"]
+    REST --> DUT
+    OTG --> TG["Traffic Generator"]
+    TG <-->|Test traffic| DUT
+    SHELL --> LAB["Local Lab Tools"]
+
+    RUN --> JSON["Cucumber JSON<br/>Test Results and Attachments"]
+    JSON --> ALLURE["Allure HTML Report"]
+    ALLURE --> ARCHIVE["Interactive Report / HTML Archive"]
+    JSON -.-> PDF["PDF Test Report - planned"]
+    JSON -.-> XRAY["Jira / Xray - future"]
+```
+
+- **Execution:** Cucumber calls reusable Rust step definitions to access network
+  elements over SSH or HTTP/REST, control OTG traffic generators, and run local
+  lab tools. The steps validate device state, protocol behavior and traffic
+  measurements.
+- **Authentication:** inventory references resolve through environment or
+  HashiCorp Vault credential providers. Vault KV v2 supplies username/password
+  credentials using token or AppRole authentication; SSH keys can be referenced
+  through the environment. REST and OTG share the same HTTP authentication
+  mechanism.
+- **Test data:** analyzers extract values from command output and JSON responses.
+  Optional scenario-local typed runtime variables, template resolution and
+  functions allow measured values to be reused in later steps. Prefer
+  domain-specific Gherkin assertions when possible. Credentials and runtime
+  test variables serve different purposes; never put secrets in feature files,
+  runtime variables or report attachments.
+- **Reporting:** Cucumber JSON is the machine-readable result format. Allure
+  renders the interactive report, including supported test evidence and
+  attachments. A static PDF export for formal test documentation is planned;
+  Jira/Xray integration is deferred. No proprietary intermediate result
+  format is required.
+
+Solid arrows indicate current framework functionality and typical client/lab
+connections; dashed arrows indicate planned reporting integrations. The
+framework is invoked through the CLI; Jenkins and other CI systems can run
+that CLI rather than requiring a separate execution REST API or web frontend.
+
+## Features
+
+- Cucumber/Gherkin test execution
+- Parameterized test scenarios
+- Modular adaptor architecture
+- LocalShell adaptor
+- Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
+- Native OTG adaptor (parameterized finite traffic, control state, port/flow counters, active rate samples and exact loss thresholds)
+- Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
+- Scenario-scoped persistent SSH sessions with asynchronous cleanup
+- Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
+- Regular expression, TextFSM and JSONPath analyzers
+- Generic and data-table-driven validation
+- Scenario-local typed runtime variables and opt-in template resolution
+- Allow-listed runtime function dispatcher and typed nested expressions
+- Interactive Allure reporting
+- Inline CLI output attachments
+- Command, stdout, stderr and exit code capture
+- Custom feature suites, live endpoint opt-ins and isolated Allure result directories
+
+## Use Cases
+
+Start with the included offline example. Additional real-lab use cases can be
+added below without changing the installation procedure.
+
+### Use Case 01 — Validate BGP output using a local shell
+
+**Objective:** learn the Gherkin workflow and validate a BGP state using
+positive and negative regular-expression assertions. This simulates CLI output;
+it does not establish a real BGP session or need a router.
+
+Run the included example by tag:
+
+```bash
+cargo test --locked --test cucumber -- --tags @regex
+```
+
+The feature uses these reusable steps:
+
+```gherkin
+@regex
+Feature: BGP validation
+
+  Scenario: Validate simulated BGP session output
+    Given a local shell adaptor
+    When I execute command "echo 'BGP state = Established'"
+    Then stdout should match "BGP state.*Established"
+    And stdout should not match "Idle|Active"
+```
+
+**Write your own test:** save the feature above as
+`lab-features/bgp.feature` (create the directory first), then run it
+independently of the bundled regression suite:
+
+```bash
+mkdir -p lab-features
+# Save the Gherkin example as lab-features/bgp.feature before running:
+run_dir="lab-results/$(date -u +%Y%m%dT%H%M%SZ)-bgp"
+BDD_FEATURE_PATH=lab-features/bgp.feature \
+BDD_ALLURE_RESULTS_DIR="$run_dir" \
+cargo test --locked --test cucumber -- --tags @regex
+
+npx --no-install allure generate "$run_dir" --clean -o "$run_dir/report"
+npx --no-install allure open "$run_dir/report" --port 8088
+```
+
+User-owned feature files and per-run results in these directories are ignored
+by Git. A failed assertion produces a nonzero process exit status.
+
+### Continue with a live network lab
+
+For the next steps, use authorized lab endpoints and private inventories.
+Read the relevant guide:
+
+- [Run your own network tests](#run-your-own-network-tests-v100)
+- [SSH live tests](#ssh-live-tests) and [persistent SSH sessions](#persistent-ssh-sessions)
+- [YAML inventory](#yaml-inventory-resolver) and [credential providers](#credential-providers)
+- [HTTP/REST testing](#native-http--rest-adaptor-v070)
+- [OTG traffic testing](#native-open-traffic-generator-otg-adaptor-v080)
+
+Live tests require an explicit opt-in and trusted authentication material.
+Never commit private keys, passwords, tokens or sensitive reports. Linux and
+Zebra-RS SSH profiles are currently qualified; other network operating systems
+require separate qualification.
+
 ## Quick Start
 
 Install and run Rust Network BDD on a Linux test workstation or server.
@@ -109,160 +263,6 @@ local port forward to reach the report from your workstation rather than
 exposing it to the Internet. Cucumber JSON remains available in
 `allure-results/cucumber.json`. See [Allure Reporting](#allure-reporting)
 for report archiving and PDF limitations.
-
-## Use Cases
-
-Start with the included offline example. Additional real-lab use cases can be
-added below without changing the installation procedure.
-
-### Use Case 01 — Validate BGP output using a local shell
-
-**Objective:** learn the Gherkin workflow and validate a BGP state using
-positive and negative regular-expression assertions. This simulates CLI output;
-it does not establish a real BGP session or need a router.
-
-Run the included example by tag:
-
-```bash
-cargo test --locked --test cucumber -- --tags @regex
-```
-
-The feature uses these reusable steps:
-
-```gherkin
-@regex
-Feature: BGP validation
-
-  Scenario: Validate simulated BGP session output
-    Given a local shell adaptor
-    When I execute command "echo 'BGP state = Established'"
-    Then stdout should match "BGP state.*Established"
-    And stdout should not match "Idle|Active"
-```
-
-**Write your own test:** save the feature above as
-`lab-features/bgp.feature` (create the directory first), then run it
-independently of the bundled regression suite:
-
-```bash
-mkdir -p lab-features
-# Save the Gherkin example as lab-features/bgp.feature before running:
-run_dir="lab-results/$(date -u +%Y%m%dT%H%M%SZ)-bgp"
-BDD_FEATURE_PATH=lab-features/bgp.feature \
-BDD_ALLURE_RESULTS_DIR="$run_dir" \
-cargo test --locked --test cucumber -- --tags @regex
-
-npx --no-install allure generate "$run_dir" --clean -o "$run_dir/report"
-npx --no-install allure open "$run_dir/report" --port 8088
-```
-
-User-owned feature files and per-run results in these directories are ignored
-by Git. A failed assertion produces a nonzero process exit status.
-
-### Continue with a live network lab
-
-For the next steps, use authorized lab endpoints and private inventories.
-Read the relevant guide:
-
-- [Run your own network tests](#run-your-own-network-tests-v100)
-- [SSH live tests](#ssh-live-tests) and [persistent SSH sessions](#persistent-ssh-sessions)
-- [YAML inventory](#yaml-inventory-resolver) and [credential providers](#credential-providers)
-- [HTTP/REST testing](#native-http--rest-adaptor-v070)
-- [OTG traffic testing](#native-open-traffic-generator-otg-adaptor-v080)
-
-Live tests require an explicit opt-in and trusted authentication material.
-Never commit private keys, passwords, tokens or sensitive reports. Linux and
-Zebra-RS SSH profiles are currently qualified; other network operating systems
-require separate qualification.
-
-## Use case and architecture
-
-Rust Network BDD is designed for multivendor network testing, with a focus on
-real network hardware and end-to-end service validation. Test engineers and
-CI/CD pipelines execute Gherkin feature files against an authorized physical
-or virtual lab. YAML inventories select the devices, API endpoints and
-traffic controllers without embedding credentials in test specifications.
-
-```mermaid
-flowchart TD
-    CLI["Network test engineer / CLI"] --> RUN["Cucumber BDD Runner"]
-    CI["CI/CD - Jenkins / GitHub Actions"] --> RUN
-    G["Network Test Features - Gherkin"] --> RUN
-
-    RUN --> STEP["Rust Step Definitions"]
-    INV["YAML Inventories"] --> STEP
-    STEP <--> VAR["Runtime Variables<br/>Store, Resolver and Functions"]
-    STEP <--> ANA["Output Analyzers<br/>Regex, TextFSM, JSONPath"]
-
-    VAULT["HashiCorp Vault<br/>KV v2 Credential Store"] -->|Token or AppRole login and lookup| AUTH["Credential Providers"]
-    ENV["Environment Credentials"] --> AUTH
-
-    STEP --> SSH["SSH"]
-    STEP --> REST["REST / HTTP"]
-    STEP --> OTG["OTG"]
-    STEP --> SHELL["Local Shell"]
-    AUTH --> SSH
-    AUTH --> REST
-    AUTH --> OTG
-
-    SSH --> DUT["Network Elements / Systems under Test"]
-    REST --> DUT
-    OTG --> TG["Traffic Generator"]
-    TG <-->|Test traffic| DUT
-    SHELL --> LAB["Local Lab Tools"]
-
-    RUN --> JSON["Cucumber JSON<br/>Test Results and Attachments"]
-    JSON --> ALLURE["Allure HTML Report"]
-    ALLURE --> ARCHIVE["Interactive Report / HTML Archive"]
-    JSON -.-> PDF["PDF Test Report - planned"]
-    JSON -.-> XRAY["Jira / Xray - future"]
-```
-
-- **Execution:** Cucumber calls reusable Rust step definitions to access network
-  elements over SSH or HTTP/REST, control OTG traffic generators, and run local
-  lab tools. The steps validate device state, protocol behavior and traffic
-  measurements.
-- **Authentication:** inventory references resolve through environment or
-  HashiCorp Vault credential providers. Vault KV v2 supplies username/password
-  credentials using token or AppRole authentication; SSH keys can be referenced
-  through the environment. REST and OTG share the same HTTP authentication
-  mechanism.
-- **Test data:** analyzers extract values from command output and JSON responses.
-  Optional scenario-local typed runtime variables, template resolution and
-  functions allow measured values to be reused in later steps. Prefer
-  domain-specific Gherkin assertions when possible. Credentials and runtime
-  test variables serve different purposes; never put secrets in feature files,
-  runtime variables or report attachments.
-- **Reporting:** Cucumber JSON is the machine-readable result format. Allure
-  renders the interactive report, including supported test evidence and
-  attachments. A static PDF export for formal test documentation is planned;
-  Jira/Xray integration is deferred. No proprietary intermediate result
-  format is required.
-
-Solid arrows indicate current framework functionality and typical client/lab
-connections; dashed arrows indicate planned reporting integrations. The
-framework is invoked through the CLI; Jenkins and other CI systems can run
-that CLI rather than requiring a separate execution REST API or web frontend.
-
-## Features
-
-- Cucumber/Gherkin test execution
-- Parameterized test scenarios
-- Modular adaptor architecture
-- LocalShell adaptor
-- Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
-- Native OTG adaptor (parameterized finite traffic, control state, port/flow counters, active rate samples and exact loss thresholds)
-- Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
-- Scenario-scoped persistent SSH sessions with asynchronous cleanup
-- Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
-- Regular expression, TextFSM and JSONPath analyzers
-- Generic and data-table-driven validation
-- Scenario-local typed runtime variables and opt-in template resolution
-- Allow-listed runtime function dispatcher and typed nested expressions
-- Interactive Allure reporting
-- Inline CLI output attachments
-- Command, stdout, stderr and exit code capture
-- Custom feature suites, live endpoint opt-ins and isolated Allure result directories
 
 ## SSH live tests
 
