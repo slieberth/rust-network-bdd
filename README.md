@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.9.0 (development)
+# Rust Network BDD — v0.9.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -622,7 +622,7 @@ link, not a throughput or physical interface benchmark. The local OTG mock
 scenario also passed on ARM64 (1 feature, 1 scenario, 10 steps, 3 attachments).
 Other OTG vendors and protocol emulations have not been live-qualified.
 
-## Advanced Traffic Validation (v0.9.0 development)
+## Advanced Traffic Validation (v0.9.0)
 
 The first extension preserves the v0.8.0 minimal counter polling API and
 adds parameterized finite back-to-back flows, a separate active rate sample
@@ -784,8 +784,27 @@ BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
 ```
 
 The window live test uses conservative smoke-test thresholds, not a
-performance guarantee, and awaits Keysight qualification. No continuous
-traffic is added. Jitter requires packet-level measurements or a
+performance guarantee. No continuous traffic is added.
+
+Maintainer-reported rate-window qualification (Ubuntu ARM64, 2027-01-01):
+10,000 frames at 1000 pps, 256 bytes, 5 active observations at intervals
+of at least 500 ms. All sample thresholds passed; completed flow 10,000
+TX / 10,000 RX, zero loss.
+
+| Metric | Minimum | Arithmetic mean | Maximum |
+| --- | ---: | ---: | ---: |
+| TX pps | 999.88367 | 1000.000086 | 1000.11646 |
+| RX pps | 999.45 | 1000.002978 | 1000.60486 |
+| TX bps | 2047761.8 | 2048000.18 | 2048238.5 |
+| RX bps | 2046873.6 | 2048006.1 | 2049238.8 |
+
+ARM64 mock: 1 scenario / 10 steps passed (6 formatted attachments).
+ARM64 live: 1 scenario / 10 steps passed (8 formatted attachments).
+Intermediate TX/RX counts differed by up to two frames but the completed
+flow was lossless. Locked push CI [#65](https://github.com/slieberth/rust-network-bdd/actions/runs/53095941735)
+at `bbb985c` passed 56 library tests (one ignored Vault live test),
+13 features, 26 scenarios, 136 steps and 37 formatted attachments.
+ Jitter requires packet-level measurements or a
 backend-provided standard metric not available in the v1.73.0 flow
 metric schema; it is deferred rather than derived from latency spread.
 
@@ -836,12 +855,12 @@ The Allure report provides:
 - [x] Native HTTP/REST adaptor (v0.7.0)
 - [x] OTG REST adaptor / scripted back-to-back mock (v0.8.0)
 - [x] Keysight Ixia-c back-to-back live qualification (Ubuntu ARM64, verified HTTPS)
-- [x] Parameterized finite OTG flows, exact frame-loss budgets, active rate sample and selected Allure attachments (v0.9.0 development)
+- [x] Parameterized finite OTG flows, exact frame-loss budgets, active rate sample and selected Allure attachments (v0.9.0)
 - [x] Advanced Keysight finite flow, rate and loss live qualification (Ubuntu ARM64)
-- [x] Explicit OTG latency instrumentation and mock validation (v0.9.0 development)
+- [x] Explicit OTG latency instrumentation and mock validation (v0.9.0)
 - [x] Latency live qualification (Ubuntu ARM64, cut-through)
-- [x] Bounded multi-sample rate window and Allure sample summary (v0.9.0 development)
-- [ ] Rate-window live qualification
+- [x] Bounded multi-sample rate window and Allure sample summary (v0.9.0)
+- [x] Rate-window live qualification (Ubuntu ARM64)
 - [ ] Jitter and calibrated throughput benchmark (future scope)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
@@ -851,7 +870,13 @@ The Allure report provides:
 
 ## Project Status
 
-Development v0.9.0 adds advanced traffic validation. Rate/loss and cut-through latency live qualification passed; rate-window live qualification is pending.
+Release 0.9.0 adds advanced traffic validation: parameterized finite flows,
+exact frame-loss budgets, active rate samples and bounded multi-sample windows,
+explicit cut-through latency instrumentation, and extended Allure attachments.
+Rate/loss, latency and rate-window live tests passed on the maintainer's Ubuntu
+ARM64 Keysight lab; see the advanced traffic section for observed metrics and
+qualification limits. Jitter and calibrated throughput benchmarking remain
+future work.
 
 Release 0.8.0 adds the initial native OTG REST adaptor. Locked push CI
 [run #54](https://github.com/slieberth/rust-network-bdd/actions/runs/53015324326)
