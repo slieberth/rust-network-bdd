@@ -37,6 +37,7 @@ async fn load_rest_inventory(world: &mut TestWorld, path: String) {
 
 #[given(expr = "a REST adaptor for {string}")]
 async fn create_adaptor(world: &mut TestWorld, name: String) {
+    assert_eq!(std::env::var("BDD_REST_LIVE").as_deref(), Ok("1"), "REST live opt-in required");
     let selected = if world.rest_inventory.is_none() {
         Some(RestInventory::from_file(std::env::var_os("BDD_REST_INVENTORY")
             .expect("Select a REST inventory file or BDD_REST_INVENTORY")).expect("Invalid REST inventory"))

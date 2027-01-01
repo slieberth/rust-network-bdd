@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.11.0
+# Rust Network BDD — v1.0.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -8,6 +8,75 @@ for network test automation.
 The project combines Gherkin-based test specifications
 with modular network adaptors, output analyzers and
 interactive Allure reporting.
+
+## Use case and architecture
+
+Rust Network BDD is designed for multivendor network testing, with a focus on
+real network hardware and end-to-end service validation. Test engineers and
+CI/CD pipelines execute Gherkin feature files against an authorized physical
+or virtual lab. YAML inventories select the devices, API endpoints and
+traffic controllers without embedding credentials in test specifications.
+
+```mermaid
+flowchart TD
+    CLI["Network test engineer / CLI"] --> RUN["Cucumber BDD Runner"]
+    CI["CI/CD - Jenkins / GitHub Actions"] --> RUN
+    G["Network Test Features - Gherkin"] --> RUN
+
+    RUN --> STEP["Rust Step Definitions"]
+    INV["YAML Inventories"] --> STEP
+    STEP <--> VAR["Runtime Variables<br/>Store, Resolver and Functions"]
+    STEP <--> ANA["Output Analyzers<br/>Regex, TextFSM, JSONPath"]
+
+    VAULT["HashiCorp Vault<br/>KV v2 Credential Store"] -->|Token or AppRole login and lookup| AUTH["Credential Providers"]
+    ENV["Environment Credentials"] --> AUTH
+
+    STEP --> SSH["SSH"]
+    STEP --> REST["REST / HTTP"]
+    STEP --> OTG["OTG"]
+    STEP --> SHELL["Local Shell"]
+    AUTH --> SSH
+    AUTH --> REST
+    AUTH --> OTG
+
+    SSH --> DUT["Network Elements / Systems under Test"]
+    REST --> DUT
+    OTG --> TG["Traffic Generator"]
+    TG <-->|Test traffic| DUT
+    SHELL --> LAB["Local Lab Tools"]
+
+    RUN --> JSON["Cucumber JSON<br/>Test Results and Attachments"]
+    JSON --> ALLURE["Allure HTML Report"]
+    ALLURE --> ARCHIVE["Interactive Report / HTML Archive"]
+    JSON -.-> PDF["PDF Test Report - planned"]
+    JSON -.-> XRAY["Jira / Xray - future"]
+```
+
+- **Execution:** Cucumber calls reusable Rust step definitions to access network
+  elements over SSH or HTTP/REST, control OTG traffic generators, and run local
+  lab tools. The steps validate device state, protocol behavior and traffic
+  measurements.
+- **Authentication:** inventory references resolve through environment or
+  HashiCorp Vault credential providers. Vault KV v2 supplies username/password
+  credentials using token or AppRole authentication; SSH keys can be referenced
+  through the environment. REST and OTG share the same HTTP authentication
+  mechanism.
+- **Test data:** analyzers extract values from command output and JSON responses.
+  Optional scenario-local typed runtime variables, template resolution and
+  functions allow measured values to be reused in later steps. Prefer
+  domain-specific Gherkin assertions when possible. Credentials and runtime
+  test variables serve different purposes; never put secrets in feature files,
+  runtime variables or report attachments.
+- **Reporting:** Cucumber JSON is the machine-readable result format. Allure
+  renders the interactive report, including supported test evidence and
+  attachments. A static PDF export for formal test documentation is planned;
+  Jira/Xray integration is deferred. No proprietary intermediate result
+  format is required.
+
+Solid arrows indicate current framework functionality and typical client/lab
+connections; dashed arrows indicate planned reporting integrations. The
+framework is invoked through the CLI; Jenkins and other CI systems can run
+that CLI rather than requiring a separate execution REST API or web frontend.
 
 ## Features
 
@@ -27,20 +96,7 @@ interactive Allure reporting.
 - Interactive Allure reporting
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A[Gherkin Features] --> B[Cucumber Runner]
-    B --> C[Adaptors]
-    C --> D[Command Output]
-    D --> E[Analyzers]
-    E --> F[Test Results]
-    D --> G[Attachments]
-    F --> H[Allure Report]
-    G --> H
-```
+- Custom feature suites, live endpoint opt-ins and isolated Allure result directories
 
 ## Example
 
@@ -834,6 +890,33 @@ The Allure report provides:
 - Inline CLI output attachments
 - Attachment download and copy functionality
 
+
+### Report archiving and PDF export
+
+Allure 3 also supports a standalone interactive HTML file using its Awesome
+report plugin:
+
+```bash
+npx --no-install allure awesome --single-file allure-results
+```
+
+See the [Allure 3 plugin CLI documentation](https://allurereport.org/docs/v3/configure/)
+for options. Retain the original Cucumber JSON and associated attachments
+alongside the generated HTML report. Reports may contain sensitive lab
+information; store them in access-controlled locations.
+
+Printing the displayed Allure page from a browser to PDF is possible,
+but it is not a complete export of the interactive report (for example,
+collapsed steps and attachments may not be included). A full native PDF
+export has not been verified in the official Allure CLI.
+
+**Planned requirement:** an optional, noninteractive PDF export from the
+existing Cucumber JSON, with a run summary, feature/scenario/step statuses,
+durations, failure details and printable test evidence. The original JSON
+and Allure HTML remain the reporting sources; no second result schema is
+needed. The PDF should be suitable for archiving and handing over formal
+network test results, including failed test runs.
+
 ## Roadmap
 
 - [x] Cucumber Hello World
@@ -843,7 +926,7 @@ The Allure report provides:
 - [x] Allure reporting
 - [x] Inline CLI attachments
 - [x] TextFSM analyzer
-- [ ] MiniJinja macro processing
+- [ ] MiniJinja macro processing (optional, deferred)
 - [x] Data table driven validation
 - [x] JSONPath analyzer
 - [x] SSH adaptor (one authenticated session per command)
@@ -867,9 +950,11 @@ The Allure report provides:
 - [x] Runtime variable store and variable resolver (v0.10.0; offline ARM64 qualification)
 - [x] Runtime function dispatcher and expressions (v0.11.0; offline ARM64 qualification)
 - [ ] Vault automatic token renewal
-- [ ] Structured JSON result model
-- [ ] Web user interface
+- [ ] Static PDF test report for archival and formal acceptance (from Cucumber JSON; optional post-processing)
+- [ ] Xray integration (deferred; use existing Cucumber JSON and Allure for v1.0.0)
+- [ ] Web user interface (future scope)
 - [x] GitHub Actions integration
+- [x] v1.0.0 release hardening (locked CI and offline ARM64 qualification passed)
 
 ## Runtime Variable Store and Variable Resolver (v0.10.0)
 
@@ -1007,7 +1092,109 @@ cargo test --locked --lib functions::
 cargo test --locked --test cucumber -- --tags @runtime_functions
 ~~~
 
+## Run your own network tests (v1.0.0)
+
+The stable release uses Cucumber JSON and Allure directly. No proprietary
+result model, tE4 result format, Xray exporter or new reporting engine is
+required. Xray integration is deferred.
+
+Run from the repository root. Create your own trusted `.feature` files
+in a separate directory, and use private, untracked inventory files.
+The repository's example features use the existing Rust step definitions;
+additional domain-specific steps can be implemented in `tests/steps/`.
+
+| Environment variable | Purpose |
+| --- | --- |
+| `BDD_FEATURE_PATH` | Existing directory of feature files or one `.feature` file; overrides bundled suite selection |
+| `BDD_ALLURE_RESULTS_DIR` | Output directory for `cucumber.json`; defaults to `allure-results` |
+| `BDD_SSH_LIVE=1` | Explicit opt-in before selecting a real SSH endpoint |
+| `BDD_REST_LIVE=1` | Explicit opt-in before selecting a real REST endpoint |
+| `BDD_OTG_LIVE=1` | Explicit opt-in before selecting a real OTG controller |
+| `BDD_SSH_INVENTORY`, `BDD_REST_INVENTORY`, `BDD_OTG_INVENTORY` | Private endpoint inventory files |
+
+The three live modes remain mutually exclusive when selecting bundled
+suites. With `BDD_FEATURE_PATH` set, multiple live opt-ins are permitted
+for combined tests. All custom and live scenarios are serialized within
+one runner process, even with a CLI concurrency override. Do not execute
+multiple processes against the same controller or device at the same time.
+Offline default regression and loopback mock scenarios require no live flags.
+
+Example: copy and adapt the sample suite; use trusted lab inventory values.
+
+~~~bash
+mkdir -p lab-features
+cp examples/live-suite/bringup.feature lab-features/
+
+# Test only the Zebra-RS scenario against your own authorized SSH lab.
+# Configure inventory/ssh.local.yml first, including verified fingerprints.
+run_dir="lab-results/$(date -u +%Y%m%dT%H%M%SZ)-ssh"
+BDD_FEATURE_PATH=lab-features \
+BDD_ALLURE_RESULTS_DIR="$run_dir" \
+BDD_SSH_LIVE=1 \
+BDD_SSH_INVENTORY=inventory/ssh.local.yml \
+cargo test --locked --test cucumber -- --tags @lab_ssh
+
+npx --no-install allure generate "$run_dir" --clean -o "$run_dir/report"
+npx --no-install allure open "$run_dir/report" --port 8088
+~~~
+
+For REST or OTG set the corresponding live opt-in and inventory and select
+`@lab_rest` or `@lab_otg`. The OTG example replaces configuration on the
+selected controller and transmits finite traffic: use exclusively reserved
+test ports and a dedicated controller, never a shared production generator.
+Adjust all example values to the lab before execution.
+
+Test failures, parser errors, after-hook errors, skipped/undefined steps
+and a run with zero matched steps return a nonzero process exit status.
+Cucumber JSON is retained for completed runs, including test failures.
+A new output directory per invocation avoids report overwrite; startup
+configuration/build errors may occur before a report is generated.
+Scenario cleanup attempts OTG stop and persistent SSH shutdown independently.
+Abrupt process termination is not a guarantee of remote cleanup; manually
+verify state when needed. Commands, output and feature literals may be
+attached to the report; do not include passwords, tokens or sensitive data.
+
+The currently qualified SSH profiles are Linux and Zebra-RS. Cisco,
+Juniper and other proprietary network OS driver qualification remains
+follow-up work. OTG traffic is live-qualified on the dedicated Keysight
+Ixia-c lab, not on all vendors or physical line-rate hardware. REST and
+OTG endpoints require the existing transport security configuration.
+
+~~~bash
+cargo test --locked --lib
+cargo test --locked --test cucumber
+bash scripts/check-runner.sh
+~~~
+
+The last command checks a custom directory and single file, serialization,
+intentional failures, empty selection, stale CLI state and all three live
+opt-in guards. These intentionally failing features are outside the default
+regression directory and use no external devices.
+
 ## Project Status
+
+Release 1.0.0 enables execution of customer-owned Gherkin features with
+existing Cucumber JSON and Allure reporting, isolated result directories,
+explicit live endpoint opt-ins, serialized custom/live scenarios and
+strict failure handling.
+
+Locked GitHub Actions [push #89](https://github.com/slieberth/rust-network-bdd/actions/runs/53131381996)
+and [pull request #90](https://github.com/slieberth/rust-network-bdd/actions/runs/53131386496)
+passed on `08ccc8d`. Maintainer-reported Ubuntu ARM64 offline qualification
+on 2027-01-01:
+
+| Check | Result |
+| --- | --- |
+| Library regression | 71 passed, 0 failed, 1 intentionally ignored live Vault test |
+| Cucumber regression | 15 features, 35 scenarios, 220 steps; all passed |
+| Formatted Allure CLI attachments | 51 |
+| Runner contracts | 9/9 passed |
+
+Existing live qualification for Linux/Zebra-RS SSH, BNG Blaster REST,
+Vault and Keysight Ixia-c remains documented below. No new live
+hardware qualification is claimed for 1.0.0. Static PDF export and
+Jira/Xray integration are follow-up requirements.
+
 
 Release 0.11.0 adds the allow-listed Function Dispatcher and typed,
 bounded runtime expressions with checked integer arithmetic, text

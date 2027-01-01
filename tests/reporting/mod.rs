@@ -52,7 +52,7 @@ pub fn textfsm_records_to_json(
 
 
 pub fn prepare_allure_attachments(
-    filename: &str,
+    filename: &std::path::Path,
 ) -> Result<usize, Box<dyn std::error::Error>> {
     let content = fs::read_to_string(filename)?;
     let mut report: Value = serde_json::from_str(&content)?;
