@@ -48,6 +48,9 @@ jobs:
       - name: Run Cucumber tests
         run: cargo test --locked --test cucumber
 
+      - name: Verify runner release contract
+        run: bash scripts/check-runner.sh
+
       - name: Generate Allure report
         if: ${{ !cancelled() && hashFiles('allure-results/cucumber.json') != '' }}
         run: npx --no-install allure generate allure-results --clean

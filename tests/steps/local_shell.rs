@@ -10,6 +10,9 @@ async fn create_adaptor(world: &mut TestWorld) {
     world.persistent_ssh = None;
     world.ssh = None;
     world.local_shell = Some(LocalShellAdaptor::new());
+    world.shell_output = None;
+    world.textfsm_records = None;
+    world.json_document = None;
 }
 
 #[given(expr = "an SSH adaptor for {string}")]
@@ -20,6 +23,9 @@ async fn create_ssh_adaptor(world: &mut TestWorld, profile: String) {
     let adaptor = super::ssh::configured_adaptor(world, &profile).await.expect("Invalid SSH configuration or credentials");
     world.local_shell = None;
     world.ssh = Some(adaptor);
+    world.shell_output = None;
+    world.textfsm_records = None;
+    world.json_document = None;
 }
 
 #[when(expr = "I execute command {string}")]

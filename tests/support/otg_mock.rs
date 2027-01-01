@@ -11,6 +11,8 @@ pub struct Exchange {
     response: Value,
 }
 impl Exchange {
+    // Used by Cucumber tests; this shared helper is also compiled in library tests.
+    #[allow(dead_code)]
     pub fn get(path: &'static str, response: Value) -> Self {
         Self { method:"GET", path, request:None, status:200, response }
     }

@@ -13,6 +13,9 @@ pub(super) fn ensure_no_open_session(world: &TestWorld) {
 /// Inventory is explicitly selected by a Given step or BDD_SSH_INVENTORY.
 /// Legacy environment-only behavior remains when neither is selected.
 pub(super) async fn configured_adaptor(world: &TestWorld, name: &str) -> std::io::Result<SshAdaptor> {
+    if std::env::var("BDD_SSH_LIVE").as_deref() != Ok("1") {
+        return Err(std::io::Error::other("SSH live opt-in required: BDD_SSH_LIVE=1"));
+    }
     let selected = if world.inventory.is_none() {
         std::env::var_os("BDD_SSH_INVENTORY").map(Inventory::from_file).transpose()
             .map_err(std::io::Error::other)?

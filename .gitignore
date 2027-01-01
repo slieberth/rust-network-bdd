@@ -1,4 +1,3 @@
-cat > .gitignore <<'EOF'
 # Rust build artifacts
 /target/
 
@@ -21,8 +20,11 @@ cat > .gitignore <<'EOF'
 
 # macOS
 .DS_Store
-EOF
 
 # Private inventory overrides
 /inventory/lab.yml
 /inventory/*.local.yml
+
+# User-owned lab suites and per-run Allure results
+/lab-features/
+/lab-results/

@@ -81,34 +81,59 @@ async fn main() {
     use cucumber::{writer, WriterExt as _};
     use std::fs;
 
-    let report_file = "allure-results/cucumber.json";
+    use std::{env, path::PathBuf};
+    fn flag(name: &str) -> bool {
+        match env::var(name) {
+            Ok(value) if value == "1" => true,
+            Ok(value) if value == "0" => false,
+            Err(env::VarError::NotPresent) => false,
+            _ => panic!("Invalid {name}: use 0 or 1"),
+        }
+    }
 
-    fs::create_dir_all("allure-results").unwrap();
-
-    let file = fs::File::create(report_file).unwrap();
-
-    let rest_live = matches!(std::env::var("BDD_REST_LIVE").as_deref(), Ok("1"));
-    let ssh_live = matches!(std::env::var("BDD_SSH_LIVE").as_deref(), Ok("1"));
-    let otg_live = matches!(std::env::var("BDD_OTG_LIVE").as_deref(), Ok("1"));
-    assert!((rest_live as usize) + (ssh_live as usize) + (otg_live as usize) <= 1,
-        "Select only one live feature directory");
-    let feature_path = if otg_live {
+    let rest_live = flag("BDD_REST_LIVE");
+    let ssh_live = flag("BDD_SSH_LIVE");
+    let otg_live = flag("BDD_OTG_LIVE");
+    let cleanup_failure = flag("BDD_SSH_CLEANUP_FAILURE");
+    let custom = env::var_os("BDD_FEATURE_PATH").map(PathBuf::from);
+    assert!(!cleanup_failure || (ssh_live && custom.is_none()),
+        "BDD_SSH_CLEANUP_FAILURE requires bundled SSH live features");
+    let live_count = (rest_live as usize) + (ssh_live as usize) + (otg_live as usize);
+    assert!(custom.is_some() || live_count <= 1,
+        "Select only one bundled live feature directory; use BDD_FEATURE_PATH for combined tests");
+    let serial = custom.is_some() || live_count > 0;
+    let feature_path = custom.unwrap_or_else(|| PathBuf::from(if otg_live {
         "tests/otg_live_features"
     } else if rest_live {
         "tests/rest_live_features"
     } else if ssh_live {
-        if matches!(std::env::var("BDD_SSH_CLEANUP_FAILURE").as_deref(), Ok("1")) {
-            "tests/cleanup_failure_features"
-        } else {
-            "tests/live_features"
-        }
+        if cleanup_failure { "tests/cleanup_failure_features" } else { "tests/live_features" }
     } else {
         "tests/features"
-    };
+    }));
+    assert!(!feature_path.as_os_str().is_empty() &&
+        (feature_path.is_dir() || (feature_path.is_file() &&
+            feature_path.extension().is_some_and(|ext| ext == "feature"))),
+        "BDD feature path must be an existing directory or .feature file");
 
-    // Live scenarios share a dedicated controller whose config is replaced per scenario.
-    let runner = TestWorld::cucumber();
-    let runner = if otg_live { runner.max_concurrent_scenarios(1) } else { runner };
+    let report_dir = env::var_os("BDD_ALLURE_RESULTS_DIR").map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("allure-results"));
+    assert!(!report_dir.as_os_str().is_empty(), "BDD_ALLURE_RESULTS_DIR must not be empty");
+    fs::create_dir_all(&report_dir).expect("Cannot create Allure results directory");
+    let report_file = report_dir.join("cucumber.json");
+    let file = fs::File::create(&report_file).expect("Cannot create Cucumber JSON report");
+
+    // A real or custom scenario must never overlap another scenario in this process,
+    // even when a CLI concurrency override is passed. Preserve the standard @serial tag.
+    let runner = TestWorld::cucumber().which_scenario(move |feature, rule, scenario| {
+        if serial || scenario.tags.iter().chain(rule.iter().flat_map(|r| &r.tags))
+            .chain(&feature.tags).any(|tag| tag == "serial")
+        {
+            cucumber::ScenarioType::Serial
+        } else {
+            cucumber::ScenarioType::Concurrent
+        }
+    });
     let result = runner
         .after(|_, _, _, _, world| Box::pin(async move {
             if let Some(world) = world {
@@ -120,14 +145,18 @@ async fn main() {
                         result.map(|_| ())
                     } else { Ok(()) }
                 } else { Ok(()) };
-                if let Some(session) = world.persistent_ssh.as_mut() {
-                    let closed = session.close().await.expect("SSH scenario cleanup failed");
-                    if closed > 0 {
-                        tracing::info!("SSH scenario cleanup: closed {closed} session(s)");
-                    }
-                }
-                otg_cleanup.expect("OTG scenario cleanup failed; manually verify traffic stopped");
+                let ssh_cleanup = if let Some(session) = world.persistent_ssh.as_mut() {
+                    session.close().await.map(|closed| {
+                        if closed > 0 {
+                            tracing::info!("SSH scenario cleanup: closed {closed} session(s)");
+                        }
+                    })
+                } else { Ok(()) };
+                // Report both errors separately before failing the hook.
+                if otg_cleanup.is_err() { tracing::error!("OTG scenario cleanup failed; manually verify traffic stopped"); }
+                if ssh_cleanup.is_err() { tracing::error!("SSH scenario cleanup failed"); }
                 if let Some(mock) = world.otg_mock.take() { mock.finish().await; }
+                assert!(otg_cleanup.is_ok() && ssh_cleanup.is_ok(), "Scenario adaptor cleanup failed");
             }
         }))
         .init_tracing()
@@ -142,13 +171,16 @@ async fn main() {
         .run(feature_path)
         .await;
 
-    let failed =
-        writer::Stats::<TestWorld>::execution_has_failed(&result);
+    let failed = writer::Stats::<TestWorld>::execution_has_failed(&result);
+    let passed = writer::Stats::<TestWorld>::passed_steps(&result);
+    let skipped = writer::Stats::<TestWorld>::skipped_steps(&result);
+    let failed_steps = writer::Stats::<TestWorld>::failed_steps(&result);
+    let empty = passed == 0 && skipped == 0 && failed_steps == 0;
 
     drop(result);
 
     let count =
-        reporting::prepare_allure_attachments(report_file)
+        reporting::prepare_allure_attachments(&report_file)
             .expect("Cannot prepare Allure attachments");
 
     println!(
@@ -157,6 +189,13 @@ async fn main() {
     );
 
     if failed {
+        eprintln!("BDD execution failed");
+    } else if skipped > 0 {
+        eprintln!("BDD execution failed: skipped or undefined steps");
+    } else if empty {
+        eprintln!("BDD execution failed: no steps matched");
+    }
+    if failed || skipped > 0 || empty {
         std::process::exit(1);
     }
 }
