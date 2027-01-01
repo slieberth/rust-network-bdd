@@ -865,7 +865,7 @@ The Allure report provides:
 - [x] Rate-window live qualification (Ubuntu ARM64)
 - [ ] Jitter and calibrated throughput benchmark (future scope)
 - [x] Runtime variable store and variable resolver (v0.10.0; offline ARM64 qualification)
-- [x] Runtime function dispatcher and expressions (v0.11.0; validation pending)
+- [x] Runtime function dispatcher and expressions (v0.11.0; offline ARM64 qualification)
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
 - [ ] Web user interface
@@ -934,6 +934,15 @@ cargo test --locked --test cucumber -- --tags @runtime_variables
 
 ## Function Dispatcher and Runtime Expressions (v0.11.0)
 
+### BDD-first design principle
+
+Prefer domain-specific, readable Given/When/Then steps implemented in Rust.
+They encapsulate technical computations and express test intent instead of
+implementation details. Runtime variables provide optional cross-adaptor
+data exchange; generic functions and JSON expressions are an escape hatch
+for dynamic scenarios, not a replacement for domain step definitions.
+Do not grow Gherkin into a general-purpose scripting language.
+
 The `functions::FunctionDispatcher` library evaluates explicit, typed JSON
 expressions against the scenario-local `VariableStore`. Expressions do not
 enable implicit template interpolation or execute external code. Results
@@ -1000,8 +1009,27 @@ cargo test --locked --test cucumber -- --tags @runtime_functions
 
 ## Project Status
 
-Development for 0.11.0 adds the allow-listed Function Dispatcher and typed
-runtime expressions. Release qualification is pending.
+Release 0.11.0 adds the allow-listed Function Dispatcher and typed,
+bounded runtime expressions with checked integer arithmetic, text
+transformation, IPv4 prefix checks and conservative integer traffic loss
+basis points. Domain-specific BDD step definitions remain the preferred
+interface; expressions are optional.
+
+Locked GitHub Actions [push #79](https://github.com/slieberth/rust-network-bdd/actions/runs/53101032519)
+and [pull request #80](https://github.com/slieberth/rust-network-bdd/actions/runs/53101052828)
+passed on implementation commit `bd9f9b5`. Maintainer-reported Ubuntu ARM64
+offline qualification on 2027-01-01:
+
+| Check | Passed | Formatted Allure attachments |
+| --- | ---: | ---: |
+| Runtime function library tests | 8/8 | — |
+| Runtime function Cucumber tests | 5 scenarios, 48 steps | 5 |
+| Full library regression | 71 passed, 1 intentionally ignored Vault live test | — |
+| Full Cucumber regression | 15 features, 35 scenarios, 220 steps | 51 |
+
+No new dependencies. The release is qualified against local CLI, fixtures
+and loopback REST/OTG mocks; new live variable or function workflows are not
+claimed. The existing unused OTG mock helper warning is non-blocking.
 
 Release 0.10.0 adds typed, scenario-local runtime variables, result extraction
 from stdout, regex, TextFSM, JSONPath and completed OTG counters, and opt-in
