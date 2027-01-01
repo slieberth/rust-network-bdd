@@ -9,6 +9,75 @@ The project combines Gherkin-based test specifications
 with modular network adaptors, output analyzers and
 interactive Allure reporting.
 
+## Use case and architecture
+
+Rust Network BDD is designed for multivendor network testing, with a focus on
+real network hardware and end-to-end service validation. Test engineers and
+CI/CD pipelines execute Gherkin feature files against an authorized physical
+or virtual lab. YAML inventories select the devices, API endpoints and
+traffic controllers without embedding credentials in test specifications.
+
+```mermaid
+flowchart TD
+    CLI["Network test engineer / CLI"] --> RUN["Cucumber BDD Runner"]
+    CI["CI/CD - Jenkins / GitHub Actions"] --> RUN
+    G["Network Test Features - Gherkin"] --> RUN
+
+    RUN --> STEP["Rust Step Definitions"]
+    INV["YAML Inventories"] --> STEP
+    STEP <--> VAR["Runtime Variables<br/>Store, Resolver and Functions"]
+    STEP <--> ANA["Output Analyzers<br/>Regex, TextFSM, JSONPath"]
+
+    VAULT["HashiCorp Vault<br/>KV v2 Credential Store"] -->|Token or AppRole login and lookup| AUTH["Credential Providers"]
+    ENV["Environment Credentials"] --> AUTH
+
+    STEP --> SSH["SSH"]
+    STEP --> REST["REST / HTTP"]
+    STEP --> OTG["OTG"]
+    STEP --> SHELL["Local Shell"]
+    AUTH --> SSH
+    AUTH --> REST
+    AUTH --> OTG
+
+    SSH --> DUT["Network Elements / Systems under Test"]
+    REST --> DUT
+    OTG --> TG["Traffic Generator"]
+    TG <-->|Test traffic| DUT
+    SHELL --> LAB["Local Lab Tools"]
+
+    RUN --> JSON["Cucumber JSON<br/>Test Results and Attachments"]
+    JSON --> ALLURE["Allure HTML Report"]
+    ALLURE --> ARCHIVE["Interactive Report / HTML Archive"]
+    JSON -.-> PDF["PDF Test Report - planned"]
+    JSON -.-> XRAY["Jira / Xray - future"]
+```
+
+- **Execution:** Cucumber calls reusable Rust step definitions to access network
+  elements over SSH or HTTP/REST, control OTG traffic generators, and run local
+  lab tools. The steps validate device state, protocol behavior and traffic
+  measurements.
+- **Authentication:** inventory references resolve through environment or
+  HashiCorp Vault credential providers. Vault KV v2 supplies username/password
+  credentials using token or AppRole authentication; SSH keys can be referenced
+  through the environment. REST and OTG share the same HTTP authentication
+  mechanism.
+- **Test data:** analyzers extract values from command output and JSON responses.
+  Optional scenario-local typed runtime variables, template resolution and
+  functions allow measured values to be reused in later steps. Prefer
+  domain-specific Gherkin assertions when possible. Credentials and runtime
+  test variables serve different purposes; never put secrets in feature files,
+  runtime variables or report attachments.
+- **Reporting:** Cucumber JSON is the machine-readable result format. Allure
+  renders the interactive report, including supported test evidence and
+  attachments. A static PDF export for formal test documentation is planned;
+  Jira/Xray integration is deferred. No proprietary intermediate result
+  format is required.
+
+Solid arrows indicate current framework functionality and typical client/lab
+connections; dashed arrows indicate planned reporting integrations. The
+framework is invoked through the CLI; Jenkins and other CI systems can run
+that CLI rather than requiring a separate execution REST API or web frontend.
+
 ## Features
 
 - Cucumber/Gherkin test execution
@@ -28,20 +97,6 @@ interactive Allure reporting.
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
 - Custom feature suites, live endpoint opt-ins and isolated Allure result directories
-
-## Architecture
-
-```mermaid
-flowchart LR
-    A[Gherkin Features] --> B[Cucumber Runner]
-    B --> C[Adaptors]
-    C --> D[Command Output]
-    D --> E[Analyzers]
-    E --> F[Test Results]
-    D --> G[Attachments]
-    F --> H[Allure Report]
-    G --> H
-```
 
 ## Example
 
@@ -835,6 +890,33 @@ The Allure report provides:
 - Inline CLI output attachments
 - Attachment download and copy functionality
 
+
+### Report archiving and PDF export
+
+Allure 3 also supports a standalone interactive HTML file using its Awesome
+report plugin:
+
+```bash
+npx --no-install allure awesome --single-file allure-results
+```
+
+See the [Allure 3 plugin CLI documentation](https://allurereport.org/docs/v3/configure/)
+for options. Retain the original Cucumber JSON and associated attachments
+alongside the generated HTML report. Reports may contain sensitive lab
+information; store them in access-controlled locations.
+
+Printing the displayed Allure page from a browser to PDF is possible,
+but it is not a complete export of the interactive report (for example,
+collapsed steps and attachments may not be included). A full native PDF
+export has not been verified in the official Allure CLI.
+
+**Planned requirement:** an optional, noninteractive PDF export from the
+existing Cucumber JSON, with a run summary, feature/scenario/step statuses,
+durations, failure details and printable test evidence. The original JSON
+and Allure HTML remain the reporting sources; no second result schema is
+needed. The PDF should be suitable for archiving and handing over formal
+network test results, including failed test runs.
+
 ## Roadmap
 
 - [x] Cucumber Hello World
@@ -868,6 +950,7 @@ The Allure report provides:
 - [x] Runtime variable store and variable resolver (v0.10.0; offline ARM64 qualification)
 - [x] Runtime function dispatcher and expressions (v0.11.0; offline ARM64 qualification)
 - [ ] Vault automatic token renewal
+- [ ] Static PDF test report for archival and formal acceptance (from Cucumber JSON; optional post-processing)
 - [ ] Xray integration (deferred; use existing Cucumber JSON and Allure for v1.0.0)
 - [ ] Web user interface (future scope)
 - [x] GitHub Actions integration
