@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.8.0
+# Rust Network BDD — v0.9.0 (development)
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -16,7 +16,7 @@ interactive Allure reporting.
 - Modular adaptor architecture
 - LocalShell adaptor
 - Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
-- Native OTG adaptor (fixed-packet traffic, control state, port/flow counters)
+- Native OTG adaptor (parameterized finite traffic, control state, port/flow counters, active rate samples and exact loss thresholds)
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
@@ -622,6 +622,65 @@ link, not a throughput or physical interface benchmark. The local OTG mock
 scenario also passed on ARM64 (1 feature, 1 scenario, 10 steps, 3 attachments).
 Other OTG vendors and protocol emulations have not been live-qualified.
 
+## Advanced Traffic Validation (v0.9.0 development)
+
+The first extension preserves the v0.8.0 minimal counter polling API and
+adds parameterized finite back-to-back flows, a separate active rate sample
+and exact unicast loss budgets. The dedicated OTG controller is still
+required; live OTG scenarios are serialized because each replaces its
+configuration.
+
+```gherkin
+Given an OTG adaptor for "otg"
+When I configure OTG back-to-back ports "localhost:5555" and "localhost:5556" with 10000 frames at 1000 pps and 256 bytes
+And I start OTG flow "b2b"
+And I sample active OTG flow "b2b" within 8 seconds
+Then OTG sampled RX rate should be at least 100 pps
+And OTG sampled RX rate should be at least 100000 bps
+When I wait for OTG flow "b2b" to finish 10000 frames within 30 seconds
+Then OTG flow should have transmitted 10000 frames and received 10000 frames
+And OTG flow loss should be at most 0 basis points
+When I stop OTG traffic
+```
+
+The existing two-port configuration step retains its default values.
+The new step accepts frame count, packets/s and fixed frame size (64–1518 bytes).
+Loss is computed for completed single-direction flows with one RX copy
+expected per TX frame: lost = TX - RX. Zero TX or RX > TX is invalid.
+Loss limits are integer basis points (1 = 0.01%, 25 = 0.25%); comparisons
+use exact u128 arithmetic, not rounded floating-point percentages.
+The mock specifically exercises 2000 TX / 1995 RX and a 25-basis-point limit.
+
+OTG v1.73.0 rate columns are current samples, not averages across the run:
+`frames_tx_rate` / `frames_rx_rate` in packets/s and `tx_rate_bps` /
+`rx_rate_bps` in bits/s. The sampler waits for a started flow, nonzero TX
+count/rate and a present RX rate, within a bounded deadline. Optional byte
+counters and rates remain absent if not returned; missing metrics cannot
+satisfy an assertion. The selected sample is **one observation**, not
+a sustained or RFC 2544 throughput benchmark. Rate limits in the live test
+are smoke-test thresholds, not performance guarantees. Allure attachments
+show selected numeric metrics and loss validation, never raw config or credentials.
+
+Offline tests:
+
+```bash
+cargo test --locked --lib
+cargo test --locked --test cucumber -- --tags @otg_advanced
+```
+
+Live opt-in, using the existing isolated and TLS-verified ARM64 lab and inventory:
+
+```bash
+BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_advanced_live
+```
+
+The old `@otg_live` scenario remains available unchanged. Advanced rate
+sampling has not yet been live-qualified. Latency (explicit instrumentation
+and backend support), jitter (not a standard v1.73.0 flow-metric field),
+sustained rate sampling and richer structured Allure results remain follow-up
+work for v0.9.0. No continuous traffic is added.
+
 ## Allure Reporting
 
 Generate the report:
@@ -668,7 +727,8 @@ The Allure report provides:
 - [x] Native HTTP/REST adaptor (v0.7.0)
 - [x] OTG REST adaptor / scripted back-to-back mock (v0.8.0)
 - [x] Keysight Ixia-c back-to-back live qualification (Ubuntu ARM64, verified HTTPS)
-- [ ] Extended traffic metrics, Gherkin validations and Allure (v0.9.0)
+- [x] Parameterized finite OTG flows, exact frame-loss budgets, active rate sample and selected Allure attachments (v0.9.0 development)
+- [ ] Advanced Keysight live qualification, latency support and sustained rate validation (v0.9.0)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
@@ -676,6 +736,8 @@ The Allure report provides:
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Development v0.9.0 begins advanced traffic validation. CI and advanced live qualification pending.
 
 Release 0.8.0 adds the initial native OTG REST adaptor. Locked push CI
 [run #54](https://github.com/slieberth/rust-network-bdd/actions/runs/53015324326)

@@ -115,6 +115,54 @@ pub struct FlowMetric {
     pub frames_rx: u64,
 }
 
+impl FlowMetric {
+    /// Loss for a completed unicast flow with one expected RX frame per TX.
+    /// Empty flows and RX > TX have no meaningful loss percentage.
+    pub fn lost_frames(&self) -> Result<u64, OtgError> {
+        if self.transmit != TransmitState::Stopped || self.frames_tx == 0 {
+            return Err(OtgError::InvalidResponse);
+        }
+        self.frames_tx.checked_sub(self.frames_rx).ok_or(OtgError::InvalidResponse)
+    }
+
+    /// Integer basis points (1 = 0.01%); no floating-point comparison or overflow.
+    pub fn loss_within_basis_points(&self, maximum: u32) -> Result<bool, OtgError> {
+        if maximum > 10_000 { return Err(OtgError::InvalidConfig); }
+        let lost = u128::from(self.lost_frames()?);
+        Ok(lost * 10_000 <= u128::from(self.frames_tx) * u128::from(maximum))
+    }
+}
+
+fn optional_counter<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<u64>, D::Error> {
+    let v = Option::<Value>::deserialize(d)?;
+    v.map(|value| counter(value).map_err(serde::de::Error::custom)).transpose()
+}
+
+/// A distinct live sample: current rates are not averages over the whole run.
+/// Absent optional metrics remain None and must not be interpreted as zero.
+#[derive(Clone, Debug, Deserialize, PartialEq)]
+pub struct FlowSample {
+    #[serde(flatten)]
+    pub flow: FlowMetric,
+    #[serde(default, deserialize_with = "optional_counter")]
+    pub bytes_tx: Option<u64>,
+    #[serde(default, deserialize_with = "optional_counter")]
+    pub bytes_rx: Option<u64>,
+    pub frames_tx_rate: Option<f64>,
+    pub frames_rx_rate: Option<f64>,
+    pub tx_rate_bps: Option<f64>,
+    pub rx_rate_bps: Option<f64>,
+}
+impl FlowSample {
+    fn valid_rates(&self) -> bool {
+        [self.frames_tx_rate, self.frames_rx_rate, self.tx_rate_bps, self.rx_rate_bps]
+            .into_iter().flatten().all(|v| v.is_finite() && v >= 0.0)
+    }
+}
+
+#[derive(Deserialize)]
+struct SampleResponse { choice: Option<String>, flow_metrics: Vec<FlowSample> }
+
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct PortMetric {
     pub name: String,
@@ -222,6 +270,47 @@ impl OtgAdaptor {
         Ok(parsed.flow_metrics)
     }
 
+    /// Requests the rate and byte columns defined by OTG v1.73.0.
+    /// This does not change the minimal polling contract used by v0.8.0.
+    pub async fn flow_sample(&self, name: &str) -> Result<Option<FlowSample>, OtgError> {
+        let names = [name.to_owned()];
+        if !names_valid(&names) { return Err(OtgError::InvalidNames); }
+        let request = json!({"choice":"flow","flow":{"flow_names":names,
+            "metric_names":["transmit","frames_tx","frames_rx","bytes_tx","bytes_rx",
+                "frames_tx_rate","frames_rx_rate","tx_rate_bps","rx_rate_bps"]}});
+        let response = self.request("POST", "/monitor/metrics", Some(&request)).await?;
+        let parsed: SampleResponse = serde_json::from_value(response).map_err(|_| OtgError::InvalidResponse)?;
+        if parsed.choice.as_deref().is_some_and(|c| c != "flow_metrics")
+            || parsed.flow_metrics.iter().any(|m| m.flow.name != name || !m.valid_rates()) {
+            return Err(OtgError::InvalidResponse);
+        }
+        if parsed.flow_metrics.len() > 1 { return Err(OtgError::NoMatchingMetric); }
+        Ok(parsed.flow_metrics.into_iter().next())
+    }
+
+    /// Wait for a started flow and a positive TX rate. RX may be zero (loss),
+    /// but missing RX rate is a qualification failure, not an implicit zero.
+    /// This returns a single active sample, not a sustained throughput benchmark.
+    pub async fn wait_for_active_sample(&self, name: &str, deadline: Duration) -> Result<FlowSample, OtgError> {
+        if deadline.is_zero() || deadline > Duration::from_secs(300)
+            || !self.pending_stop.iter().any(|n| n == name) {
+            return Err(OtgError::InvalidConfig);
+        }
+        tokio::time::timeout(deadline, async {
+            loop {
+                if let Some(sample) = self.flow_sample(name).await? {
+                    if sample.flow.transmit == TransmitState::Started
+                        && sample.flow.frames_tx > 0
+                        && sample.frames_tx_rate.is_some_and(|v| v > 0.0)
+                        && sample.frames_rx_rate.is_some() {
+                        return Ok(sample);
+                    }
+                }
+                tokio::time::sleep(Duration::from_millis(250)).await;
+            }
+        }).await.map_err(|_| OtgError::Timeout)?
+    }
+
     pub async fn port_metrics(&self, names: &[String]) -> Result<Vec<PortMetric>, OtgError> {
         if !names_valid(names) { return Err(OtgError::InvalidNames); }
         let request = json!({"choice":"port","port":{"port_names":names,
@@ -300,6 +389,49 @@ mod tests {
             assert!(serde_json::from_value::<FlowMetric>(json!({"name":"b2b","transmit":"stopped",
                 "frames_tx":bad,"frames_rx":0})).is_err());
         }
+    }
+
+    #[test]
+    fn exact_loss_thresholds_and_invalid_counters() {
+        let row = |tx, rx| FlowMetric { name:"b2b".into(), transmit:TransmitState::Stopped,
+            frames_tx:tx, frames_rx:rx };
+        assert_eq!(row(2000,1995).lost_frames(), Ok(5));
+        assert_eq!(row(2000,1995).loss_within_basis_points(25), Ok(true));
+        assert_eq!(row(2000,1995).loss_within_basis_points(24), Ok(false));
+        assert_eq!(row(10001,10000).loss_within_basis_points(0), Ok(false));
+        assert_eq!(row(u64::MAX,u64::MAX-1).loss_within_basis_points(1), Ok(true));
+        assert_eq!(row(u64::MAX,0).loss_within_basis_points(10000), Ok(true));
+        assert_eq!(row(0,0).lost_frames(), Err(OtgError::InvalidResponse));
+        assert_eq!(row(100,101).lost_frames(), Err(OtgError::InvalidResponse));
+        assert_eq!(row(100,100).loss_within_basis_points(10001), Err(OtgError::InvalidConfig));
+        assert_eq!(FlowMetric { transmit:TransmitState::Started, ..row(100,100) }.lost_frames(),
+            Err(OtgError::InvalidResponse));
+    }
+
+    #[tokio::test]
+    async fn samples_validate_optional_fields_and_ambiguous_rows() {
+        let query = json!({"choice":"flow","flow":{"flow_names":["b2b"],
+            "metric_names":["transmit","frames_tx","frames_rx","bytes_tx","bytes_rx",
+                "frames_tx_rate","frames_rx_rate","tx_rate_bps","rx_rate_bps"]}});
+        let row = json!({"name":"b2b","transmit":"started","frames_tx":"10","frames_rx":9,
+            "bytes_tx":"18446744073709551615","frames_tx_rate":100.5,"frames_rx_rate":99.0});
+        let mut bad = row.clone();
+        bad["frames_rx_rate"] = json!(-1);
+        let wrap = |rows: Vec<Value>| json!({"choice":"flow_metrics","flow_metrics":rows});
+        let server = MockOtg::start(vec![
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![row.clone()])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![bad])),
+            Exchange::post("/monitor/metrics",query,200,wrap(vec![row.clone(),row])),
+        ]).await;
+        let otg = adaptor(&server).await;
+        let sample = otg.flow_sample("b2b").await.unwrap().unwrap();
+        assert_eq!(sample.bytes_tx, Some(u64::MAX));
+        assert_eq!(sample.bytes_rx, None);
+        assert_eq!(sample.rx_rate_bps, None);
+        assert_eq!(sample.frames_tx_rate, Some(100.5));
+        assert_eq!(otg.flow_sample("b2b").await, Err(OtgError::InvalidResponse));
+        assert_eq!(otg.flow_sample("b2b").await, Err(OtgError::NoMatchingMetric));
+        server.finish().await;
     }
 
     #[tokio::test]

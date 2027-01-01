@@ -12,7 +12,7 @@ use bdd_hello_world::inventory::{Inventory, ResolvedHost};
 
 use bdd_hello_world::{adaptors::rest::{RestAdaptor, RestRequest, RestResponse}, inventory::RestInventory};
 
-use bdd_hello_world::adaptors::otg::{OtgAdaptor, FlowMetric, PortMetric};
+use bdd_hello_world::adaptors::otg::{OtgAdaptor, FlowMetric, FlowSample, PortMetric};
 
 mod steps;
 mod reporting;
@@ -35,6 +35,7 @@ pub struct TestWorld {
     rest_response: Option<RestResponse>,
     otg: Option<OtgAdaptor>,
     otg_metric: Option<FlowMetric>,
+    otg_sample: Option<FlowSample>,
     otg_ports: Vec<PortMetric>,
     otg_mock: Option<steps::otg::mock::MockOtg>,
 }
@@ -91,7 +92,10 @@ async fn main() {
         "tests/features"
     };
 
-    let result = TestWorld::cucumber()
+    // Live scenarios share a dedicated controller whose config is replaced per scenario.
+    let runner = TestWorld::cucumber();
+    let runner = if otg_live { runner.max_concurrent_scenarios(1) } else { runner };
+    let result = runner
         .after(|_, _, _, _, world| Box::pin(async move {
             if let Some(world) = world {
                 // Attempt both cleanups even if either reports an error.

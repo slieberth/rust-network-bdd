@@ -64,6 +64,44 @@ async fn mock_connection(world: &mut TestWorld) {
     world.otg_mock = Some(server);
 }
 
+#[given("an advanced mock OTG adaptor")]
+async fn advanced_mock_connection(world: &mut TestWorld) {
+    no_existing_otg(world);
+    let mut config = BackToBack { tx_location:"localhost:5555".into(), rx_location:"localhost:5556".into(),
+        packets:1000, pps:1000, frame_size:128 }.config().unwrap();
+    // Independently specify the non-default values used by the advanced scenario.
+    config["flows"][0]["duration"]["fixed_packets"]["packets"] = json!(2000);
+    config["flows"][0]["rate"]["pps"] = json!(500);
+    config["flows"][0]["size"]["fixed"] = json!(256);
+    let control = |state: &str| json!({"choice":"traffic","traffic":{"choice":"flow_transmit",
+        "flow_transmit":{"flow_names":["b2b"],"state":state}}});
+    let sample_request = json!({"choice":"flow","flow":{"flow_names":["b2b"],
+        "metric_names":["transmit","frames_tx","frames_rx","bytes_tx","bytes_rx",
+            "frames_tx_rate","frames_rx_rate","tx_rate_bps","rx_rate_bps"]}});
+    let flow_request = json!({"choice":"flow","flow":{"flow_names":["b2b"],
+        "metric_names":["transmit","frames_tx","frames_rx"]}});
+    let final_row = json!({"choice":"flow_metrics","flow_metrics":[
+        {"name":"b2b","transmit":"stopped","frames_tx":"2000","frames_rx":"1995"}]});
+    let server = MockOtg::start(vec![
+        Exchange::post("/config", config.clone(), 200, json!({"warnings":[]})),
+        Exchange::get("/config", config),
+        Exchange::post("/control/state", control("start"), 200, json!({})),
+        Exchange::post("/monitor/metrics", sample_request.clone(), 200, json!({"choice":"flow_metrics",
+            "flow_metrics":[{"name":"b2b","transmit":"stopped","frames_tx":0,"frames_rx":0}]})),
+        Exchange::post("/monitor/metrics", sample_request, 200, json!({"choice":"flow_metrics",
+            "flow_metrics":[{"name":"b2b","transmit":"started","frames_tx":1000,"frames_rx":995,
+                "bytes_tx":"256000","bytes_rx":"254720","frames_tx_rate":500.0,"frames_rx_rate":499.0,
+                "tx_rate_bps":1024000.0,"rx_rate_bps":1021952.0}]})),
+        Exchange::post("/monitor/metrics", flow_request.clone(), 200, final_row.clone()),
+        Exchange::post("/monitor/metrics", flow_request, 200, final_row),
+        Exchange::post("/control/state", control("stop"), 200, json!({})),
+    ]).await;
+    let endpoint = RestEndpoint { base_url:server.origin(), timeout_seconds:3, allow_http:true,
+        auth:RestAuthRef::None, ca_cert:None };
+    world.otg = Some(connect(&endpoint).await);
+    world.otg_mock = Some(server);
+}
+
 #[when("I read the OTG version")]
 async fn version(world: &mut TestWorld) {
     let version = world.otg.as_ref().expect("No OTG adaptor").version().await.expect("OTG version failed");
@@ -73,8 +111,19 @@ async fn version(world: &mut TestWorld) {
 
 #[when(expr = "I configure OTG back-to-back ports {string} and {string}")]
 async fn config(world: &mut TestWorld, tx: String, rx: String) {
-    // Initial qualification is explicitly finite: 1000 frames, 1000 pps, 128 bytes.
-    let config = BackToBack { tx_location:tx, rx_location:rx, packets:1000, pps:1000, frame_size:128 }
+    configure(world, tx, rx, 1000, 1000, 128).await;
+}
+
+#[when(expr = "I configure OTG back-to-back ports {string} and {string} with {int} frames at {int} pps and {int} bytes")]
+async fn configure_advanced(world: &mut TestWorld, tx: String, rx: String, frames: u32, pps: u64, size: u32) {
+    configure(world, tx, rx, frames, pps, size).await;
+}
+
+async fn configure(world: &mut TestWorld, tx: String, rx: String, frames: u32, pps: u64, size: u32) {
+    world.otg_metric = None;
+    world.otg_sample = None;
+    world.otg_ports.clear();
+    let config = BackToBack { tx_location:tx, rx_location:rx, packets:frames, pps, frame_size:size }
         .config().expect("Invalid back-to-back config");
     let otg = world.otg.as_ref().expect("No OTG adaptor");
     let warnings = otg.set_config(&config).await.expect("OTG config failed");
@@ -82,12 +131,13 @@ async fn config(world: &mut TestWorld, tx: String, rx: String) {
     let flows = returned["flows"].as_array().expect("OTG config lacks flows");
     assert!(flows.iter().any(|f| f.get("name").and_then(|n| n.as_str()) == Some("b2b")),
         "OTG config read-back lacks expected flow");
-    tracing::info!("OTG configured fixed 1000-frame flow at 1000 pps, 128 bytes; warnings: {warnings}");
+    tracing::info!("OTG configured fixed {frames}-frame flow at {pps} pps, {size} bytes; warnings: {warnings}");
 }
 
 #[when(expr = "I start OTG flow {string}")]
 async fn start(world: &mut TestWorld, flow: String) {
     world.otg_metric = None;
+    world.otg_sample = None;
     world.otg_ports.clear();
     let warnings = world.otg.as_mut().expect("No OTG adaptor").start(&[flow]).await.expect("OTG start failed");
     tracing::info!("OTG flow start accepted; warnings: {warnings}");
@@ -110,6 +160,42 @@ async fn validate_flow(world: &mut TestWorld, tx: u64, rx: u64) {
     assert_eq!(metric.frames_tx, tx);
     assert_eq!(metric.frames_rx, rx);
     assert!(metric.frames_tx > 0);
+}
+
+#[when(expr = "I sample active OTG flow {string} within {int} seconds")]
+async fn sample(world: &mut TestWorld, flow: String, seconds: u64) {
+    world.otg_sample = None;
+    let data = world.otg.as_ref().expect("No OTG adaptor")
+        .wait_for_active_sample(&flow, Duration::from_secs(seconds)).await.expect("OTG active sample failed");
+    tracing::info!("OTG ACTIVE SAMPLE: frames_tx={}, frames_rx={}, bytes_tx={:?}, bytes_rx={:?}, tx_pps={:?}, rx_pps={:?}, tx_bps={:?}, rx_bps={:?}",
+        data.flow.frames_tx, data.flow.frames_rx, data.bytes_tx, data.bytes_rx,
+        data.frames_tx_rate, data.frames_rx_rate, data.tx_rate_bps, data.rx_rate_bps);
+    world.otg_sample = Some(data);
+}
+
+#[then(expr = "OTG sampled RX rate should be at least {int} pps")]
+async fn rx_pps(world: &mut TestWorld, minimum: u64) {
+    let v = world.otg_sample.as_ref().expect("No active OTG sample")
+        .frames_rx_rate.expect("RX pps metric unavailable");
+    assert!(minimum <= (1u64 << 53), "RX pps limit exceeds exact f64 integer range");
+    assert!(v >= minimum as f64, "RX pps {v} below {minimum}");
+}
+
+#[then(expr = "OTG sampled RX rate should be at least {int} bps")]
+async fn rx_bps(world: &mut TestWorld, minimum: u64) {
+    let v = world.otg_sample.as_ref().expect("No active OTG sample")
+        .rx_rate_bps.expect("RX bps metric unavailable");
+    assert!(minimum <= (1u64 << 53), "RX bps limit exceeds exact f64 integer range");
+    assert!(v >= minimum as f64, "RX bps {v} below {minimum}");
+}
+
+#[then(expr = "OTG flow loss should be at most {int} basis points")]
+async fn loss_limit(world: &mut TestWorld, maximum: u32) {
+    let row = world.otg_metric.as_ref().expect("No completed OTG flow metric");
+    let lost = row.lost_frames().expect("Invalid counters for unicast loss");
+    tracing::info!("OTG LOSS: frames_tx={}, frames_rx={}, lost_frames={}, loss_percent={:.6}, limit_basis_points={maximum}",
+        row.frames_tx, row.frames_rx, lost, lost as f64 / row.frames_tx as f64 * 100.0);
+    assert!(row.loss_within_basis_points(maximum).expect("Invalid loss limit"), "OTG flow loss exceeds {maximum} basis points");
 }
 
 #[when(expr = "I read OTG port metrics for {string} and {string}")]
