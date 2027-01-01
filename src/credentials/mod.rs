@@ -134,7 +134,8 @@ impl<'a> CredentialProviders<'a> {
 impl CredentialProvider for CredentialProviders<'_> {
     fn resolve<'a>(&'a self, reference: &'a CredentialRef) -> CredentialFuture<'a> {
         match reference {
-            CredentialRef::Environment { .. } => self.environment.resolve(reference),
+            CredentialRef::Environment { .. } | CredentialRef::EnvironmentPassword { .. } =>
+                self.environment.resolve(reference),
             CredentialRef::Vault { .. } => match self.vault {
                 Some(provider) => provider.resolve(reference),
                 None => Box::pin(async { Err(CredentialError::ProviderUnavailable) }),

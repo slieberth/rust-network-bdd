@@ -127,3 +127,30 @@ async fn routing_selects_only_requested_provider_and_never_falls_back() {
     let providers = CredentialProviders::new(&NoRead, Some(&denied));
     assert_eq!(providers.resolve(&vault_ref()).await.unwrap_err(), CredentialError::AccessDenied);
 }
+
+#[test]
+fn environment_password_uses_only_named_variables_and_rejects_missing_values() {
+    let reference = CredentialRef::EnvironmentPassword {
+        username_env: "IOS_USER".into(), password_env: "IOS_PASSWORD".into(),
+    };
+    let mut reads = Vec::new();
+    let credentials = EnvironmentCredentialProvider::resolve_with(&reference, |name| {
+        reads.push(name.to_owned());
+        match name {
+            "IOS_USER" => Some("fixture-user".into()),
+            "IOS_PASSWORD" => Some("fixture-password".into()),
+            _ => panic!("unexpected variable lookup"),
+        }
+    }).unwrap();
+    assert_eq!(reads, ["IOS_USER".to_owned(), "IOS_PASSWORD".to_owned()]);
+    assert_eq!(credentials.authentication_kind(), AuthenticationKind::Password);
+    assert!(!format!("{credentials:?}").contains("fixture-password"));
+    let (_, auth) = credentials.into_parts();
+    assert!(matches!(auth, SshAuthentication::Password(secret) if secret.as_str() == "fixture-password"));
+    assert_eq!(EnvironmentCredentialProvider::resolve_with(&reference, |name| {
+        (name == "IOS_USER").then(|| "fixture-user".into())
+    }).unwrap_err(), CredentialError::MissingCredential);
+    assert_eq!(EnvironmentCredentialProvider::resolve_with(&reference, |name| {
+        Some(if name == "IOS_USER" { "fixture-user" } else { "" }.into())
+    }).unwrap_err(), CredentialError::InvalidCredential);
+}

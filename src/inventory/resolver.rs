@@ -1,4 +1,4 @@
-use super::{InventoryError, model::{Adaptor, CredentialRef, Group, HostVars, ResolvedHost}};
+use super::{InventoryError, model::{Adaptor, CredentialRef, Group, HostVars, Platform, ResolvedHost}};
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -50,6 +50,7 @@ impl HostVars {
         field!(port);
         field!(adaptor);
         field!(platform);
+        field!(prepare);
         field!(connect_timeout);
         field!(host_fingerprint);
         field!(credentials);
@@ -68,6 +69,7 @@ impl HostVars {
         field!(port);
         field!(adaptor);
         field!(platform);
+        field!(prepare);
         field!(connect_timeout);
         field!(host_fingerprint);
         field!(credentials);
@@ -83,6 +85,8 @@ impl HostVars {
         let connect_timeout = self.connect_timeout.unwrap_or(10);
         if !(1..=300).contains(&connect_timeout) { return Err(invalid("connect_timeout")); }
         let platform = self.platform.ok_or_else(|| invalid("platform"))?;
+        let prepare = self.prepare.unwrap_or(false);
+        if prepare && platform != Platform::Ios { return Err(invalid("prepare")); }
         let host_fingerprint = self.host_fingerprint.filter(|s| valid_fingerprint(s))
             .ok_or_else(|| invalid("host_fingerprint"))?;
         let credentials = self.credentials.ok_or_else(|| invalid("credentials"))?;
@@ -90,11 +94,13 @@ impl HostVars {
             CredentialRef::Vault { mount, path } => valid_path(mount) && valid_path(path),
             CredentialRef::Environment { username_env, key_env } =>
                 valid_env(username_env) && valid_env(key_env),
+            CredentialRef::EnvironmentPassword { username_env, password_env } =>
+                valid_env(username_env) && valid_env(password_env) && username_env != password_env,
         };
         if !valid_credentials { return Err(invalid("credentials")); }
         Ok(ResolvedHost {
             name, host, port, adaptor: self.adaptor.unwrap_or(Adaptor::Ssh), platform,
-            connect_timeout, host_fingerprint, credentials, groups: groups.into_iter().collect(),
+            prepare, connect_timeout, host_fingerprint, credentials, groups: groups.into_iter().collect(),
         })
     }
 }

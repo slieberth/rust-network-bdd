@@ -86,7 +86,7 @@ that CLI rather than requiring a separate execution REST API or web frontend.
 - LocalShell adaptor
 - Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
 - Native OTG adaptor (parameterized finite traffic, control state, port/flow counters, active rate samples and exact loss thresholds)
-- Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
+- Native SSH adaptor using `router-connect-rs` v1.1.0 (Linux and Zebra-RS previously live-qualified; Cisco IOS XE integration pending BDD live qualification)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
 - Regular expression, TextFSM and JSONPath analyzers
@@ -146,6 +146,33 @@ npx --no-install allure open "$run_dir/report" --port 8088
 
 User-owned feature files and per-run results in these directories are ignored
 by Git. A failed assertion produces a nonzero process exit status.
+
+### Cisco IOS XE — live version validation (qualification candidate)
+
+The dedicated example checks `show version` on Cisco IOL/IOS XE 26.02.1
+using both persistent and one-shot SSH. The router driver has been tested
+in CML; the BDD integration still requires a live run. This example is
+outside the default offline regression suite.
+
+```bash
+cp -n inventory/ios.example.yml inventory/ios.local.yml
+# Edit the private inventory: use the actual IP and independently verified SSH fingerprint.
+export BDD_IOS_USERNAME=tester
+read -rs -p "IOS password: " BDD_IOS_PASSWORD; echo
+export BDD_IOS_PASSWORD
+BDD_FEATURE_PATH=examples/cisco-ios/show-version.feature \
+BDD_SSH_INVENTORY=inventory/ios.local.yml BDD_SSH_LIVE=1 \
+BDD_ALLURE_RESULTS_DIR=lab-results/cisco-ios \
+  cargo test --locked --test cucumber -- --tags @cisco
+unset BDD_IOS_PASSWORD
+```
+
+The `ios` inventory profile uses the native IOS driver. `prepare: true`
+opts in to session-local terminal preparation in both modes; it requires
+an EXEC prompt and does not elevate privileges. Omit the field to disable
+preparation. Device CLI rejections fail the command step. The example uses
+`environment-password` for lab credentials; Vault KV v2 remains an alternative.
+Do not commit the local inventory or sensitive report output.
 
 ### Continue with a live network lab
 
@@ -363,9 +390,11 @@ not a usable SSH configuration. A local `inventory/lab.yml` or
 Supported schema: one root `all` group, nested `children`, group `vars`,
 and `hosts` maps with optional per-host overrides (null means no overrides).
 Group names are globally unique; hosts can belong to multiple groups.
-Only the documented connection fields and Linux/Zebra-RS SSH profiles are
-accepted. Credentials are atomic typed references: `vault` (mount/path)
-or `environment` (username/key environment variable names).
+Only documented connection fields and the Linux, Zebra-RS and IOS SSH profiles
+are accepted. Credentials are atomic typed references: `vault` (mount/path),
+`environment` (username/key environment variable names), or
+`environment-password` (username/password environment variable names).
+The optional `prepare` boolean defaults to false and may only be enabled for IOS.
 
 Precedence: built-in defaults (SSH, port 22, timeout 10s), root vars, deeper
 groups, then explicit host vars. Equal-depth groups or repeated host
@@ -1278,9 +1307,10 @@ Abrupt process termination is not a guarantee of remote cleanup; manually
 verify state when needed. Commands, output and feature literals may be
 attached to the report; do not include passwords, tokens or sensitive data.
 
-The currently qualified SSH profiles are Linux and Zebra-RS. Cisco,
-Juniper and other proprietary network OS driver qualification remains
-follow-up work. OTG traffic is live-qualified on the dedicated Keysight
+The currently BDD-live-qualified SSH profiles are Linux and Zebra-RS.
+Cisco IOS XE integration uses the upstream qualified IOS driver but requires
+its own BDD live qualification. Juniper and other network OS driver
+qualification remains follow-up work. OTG traffic is live-qualified on the dedicated Keysight
 Ixia-c lab, not on all vendors or physical line-rate hardware. REST and
 OTG endpoints require the existing transport security configuration.
 

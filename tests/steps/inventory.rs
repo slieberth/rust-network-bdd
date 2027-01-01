@@ -25,6 +25,7 @@ async fn check_platform(world: &mut TestWorld, platform: String) {
     let expected = match platform.as_str() {
         "linux" => Platform::Linux,
         "zebra-rs" => Platform::ZebraRs,
+        "ios" => Platform::Ios,
         _ => panic!("Unknown expected platform"),
     };
     assert_eq!(world.inventory_host.as_ref().expect("No resolved host").platform, expected);

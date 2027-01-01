@@ -4,8 +4,8 @@ use std::{fmt, io, path::PathBuf, time::Duration};
 
 use router_connect_rs::{
     BatchCancellation, ConnectConfig, SessionJob, SessionManager,
-    SessionPlan, VendorDriver, vendors::{linux::LinuxDriver, zebra_rs::ZebraRsDriver},
-    CommandOptions, DiscoveryOptions, RegistryOptions, SessionRegistry, SessionState,
+    SessionPlan, VendorDriver, vendors::{ios::IosDriver, linux::LinuxDriver, zebra_rs::ZebraRsDriver},
+    CommandOptions, DiscoveryOptions, PreparationOptions, RegistryOptions, SessionRegistry, SessionState,
 };
 
 use super::local_shell::ShellOutput;
@@ -15,6 +15,7 @@ use crate::{credentials::{CredentialProvider, SshAuthentication}, inventory::{Pl
 pub enum SshProfile {
     Linux,
     ZebraRs,
+    Ios,
 }
 
 impl SshProfile {
@@ -22,7 +23,8 @@ impl SshProfile {
         match name {
             "linux" => Ok(Self::Linux),
             "zebra-rs" => Ok(Self::ZebraRs),
-            _ => Err(invalid("unsupported SSH profile (use linux or zebra-rs)")),
+            "ios" => Ok(Self::Ios),
+            _ => Err(invalid("unsupported SSH profile (use linux, zebra-rs or ios)")),
         }
     }
 
@@ -30,6 +32,7 @@ impl SshProfile {
         match self {
             Self::Linux => &LinuxDriver,
             Self::ZebraRs => &ZebraRsDriver,
+            Self::Ios => &IosDriver,
         }
     }
 }
@@ -38,6 +41,7 @@ pub struct SshAdaptor {
     config: ConnectConfig,
     authentication: SshAuthentication,
     profile: SshProfile,
+    prepare: bool,
 }
 
 // Do not expose host details or key paths via Cucumber's Debug output.
@@ -61,7 +65,7 @@ impl SshAdaptor {
         if key_path.as_os_str().is_empty() {
             return Err(invalid("SSH key path is required"));
         }
-        Ok(Self { config, authentication: SshAuthentication::PrivateKey(key_path), profile })
+        Ok(Self { config, authentication: SshAuthentication::PrivateKey(key_path), profile, prepare: false })
     }
 
     /// The caller must independently verify the host fingerprint. Use a
@@ -96,7 +100,11 @@ impl SshAdaptor {
         let profile = match host.platform {
             Platform::Linux => SshProfile::Linux,
             Platform::ZebraRs => SshProfile::ZebraRs,
+            Platform::Ios => SshProfile::Ios,
         };
+        if host.prepare && profile != SshProfile::Ios {
+            return Err(invalid("session preparation is supported only for ios"));
+        }
         let mut config = ConnectConfig {
             host: host.host.clone(),
             port: host.port,
@@ -116,7 +124,7 @@ impl SshAdaptor {
             .map_err(io::Error::other)?.into_parts();
         config.username = username;
         config.validate().map_err(|_| invalid("invalid resolved SSH configuration"))?;
-        Ok(Self { config, authentication, profile })
+        Ok(Self { config, authentication, profile, prepare: host.prepare })
     }
 
     fn connection_config(&self) -> ConnectConfig {
@@ -137,7 +145,10 @@ impl SshAdaptor {
     /// never a successful partial result. SessionManager owns cleanup.
     pub async fn get_cli_output(&self, command: &str) -> io::Result<ShellOutput> {
         let auth = self.authentication.to_router_auth();
-        let plan = SessionPlan::new(self.profile.driver(), vec![command.to_owned()]);
+        let mut plan = SessionPlan::new(self.profile.driver(), vec![command.to_owned()]);
+        if self.prepare {
+            plan.preparation = Some(PreparationOptions::default());
+        }
         let job = SessionJob::new("bdd-ssh", self.connection_config(), auth, plan);
         let manager = SessionManager::new(1).map_err(|e| io::Error::other(e.to_string()))?;
         let mut reports = manager.run(vec![job], &BatchCancellation::new()).await
@@ -215,7 +226,17 @@ impl PersistentSshSession {
             auth,
             adaptor.profile.driver(),
             DiscoveryOptions::default(),
-        ).await.map_err(|_| io::Error::other("SSH session open or prompt discovery failed"))
+        ).await.map_err(|_| io::Error::other("SSH session open or prompt discovery failed"))?;
+        if adaptor.prepare {
+            let prepared = self.registry.prepare(
+                Self::ID, PreparationOptions::default(), CommandOptions::default(),
+            ).await.is_ok_and(|report| report.accepted());
+            if !prepared {
+                self.close().await.map_err(|_| io::Error::other("SSH preparation and disconnect failed"))?;
+                return Err(io::Error::other("SSH session preparation failed"));
+            }
+        }
+        Ok(())
     }
 
     /// No implicit reconnect or fallback to a new one-shot session.
@@ -323,6 +344,23 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn ios_inventory_uses_ios_driver_and_optional_preparation() {
+        let inventory = crate::inventory::Inventory::from_yaml(include_str!("../../inventory/ios.example.yml")).unwrap();
+        let host = inventory.resolve("R1").unwrap();
+        let provider = TestProvider { calls: std::sync::atomic::AtomicUsize::new(0), password: true };
+        let adaptor = SshAdaptor::from_inventory(host, &provider).await.unwrap();
+        assert_eq!(adaptor.profile, SshProfile::Ios);
+        assert!(adaptor.prepare);
+        assert_eq!(adaptor.profile.driver().name(), "ios");
+        assert!(adaptor.profile.driver().command_error("% Invalid input detected at '^' marker.").is_some());
+        assert!(adaptor.profile.driver().command_error("Cisco IOS Software, Version 26.02.1").is_none());
+        let mut host = host.clone();
+        host.prepare = false;
+        let adaptor = SshAdaptor::from_inventory(&host, &provider).await.unwrap();
+        assert!(!adaptor.prepare);
+    }
+
+    #[tokio::test]
     async fn invalid_inventory_fingerprint_does_not_request_credentials() {
         let inventory = crate::inventory::Inventory::from_yaml(include_str!("../../inventory/lab.example.yml")).unwrap();
         let mut host = inventory.resolve("zebra-rs").unwrap().clone();
@@ -356,6 +394,7 @@ mod tests {
         assert!(SshAdaptor::new(config(), PathBuf::new(), SshProfile::Linux).is_err());
         assert_eq!(SshProfile::parse("linux").unwrap(), SshProfile::Linux);
         assert_eq!(SshProfile::parse("zebra-rs").unwrap(), SshProfile::ZebraRs);
+        assert_eq!(SshProfile::parse("ios").unwrap(), SshProfile::Ios);
         assert!(SshProfile::parse("sonic").is_err());
     }
 }
