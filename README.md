@@ -730,10 +730,65 @@ BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
 ```
 
 The latency scenario is a separate opt-in smoke test (10 ms average,
-100 ms maximum), not a performance guarantee. Keysight latency support
-is pending live qualification. Sustained rate sampling, jitter where
-backend support can be established, and richer structured Allure results
-remain follow-up work for v0.9.0. No continuous traffic is added.
+100 ms maximum), not a performance guarantee.
+
+Maintainer-reported Keysight ARM64 latency qualification (2027-01-01):
+2,000 TX / 2,000 RX, 256 bytes, 1000 pps, zero loss, cut-through enabled
+and read back; 1 scenario / 9 steps passed; 2 formatted attachments.
+
+| Latency metric | Backend value |
+| --- | ---: |
+| Minimum | 0 ns |
+| Average | 506,287 ns |
+| Maximum | 7,481,580 ns |
+
+The zero minimum is reported by the backend, not evidence of physical
+zero latency. Locked push CI [#63](https://github.com/slieberth/rust-network-bdd/actions/runs/53095148422)
+on `0a675a3` passed 54 library tests (one ignored Vault live test),
+12 features, 25 scenarios, 126 steps and 31 attachments.
+
+### Bounded multi-sample rate window
+
+A separate opt-in scenario observes 5 active flow samples with at least
+500 ms between observations, and checks that every sampled RX rate
+exceeds the configured lower bounds. The measured samples are current
+backend rates, not continuously monitored rates or an RFC 2544 benchmark.
+
+```gherkin
+When I configure OTG back-to-back ports "localhost:5555" and "localhost:5556" with 10000 frames at 1000 pps and 256 bytes
+And I start OTG flow "b2b"
+And I collect 5 OTG rate samples for flow "b2b" every 500 ms within 8 seconds
+Then every OTG rate sample should have RX rate at least 800 pps
+And every OTG rate sample should have RX rate at least 1600000 bps
+When I wait for OTG flow "b2b" to finish 10000 frames within 30 seconds
+Then OTG flow should have transmitted 10000 frames and received 10000 frames
+And OTG flow loss should be at most 0 basis points
+When I stop OTG traffic
+```
+
+Window bounds: 2–60 samples, intervals of 100–5000 ms, total deadline up
+to 300 seconds (must exceed the nominal sample interval times count minus
+one). Warm-up is included in the deadline. The first active sample follows
+the existing warm-up rule. Subsequent samples require a started flow,
+strictly increasing TX count, nondecreasing RX count, positive TX rate
+and present RX pps. A stale/stopped/reset/ambiguous row fails rather than
+being silently discarded. Missing optional bitrate fields cannot satisfy
+a bitrate assertion. The report lists each sample and min/arithmetic
+mean/max per direction for pps and bps, when all samples contain the
+metric. No time-weighted average or continuous monitoring guarantee.
+
+```bash
+cargo test --locked --test cucumber -- --tags @otg_rate_window
+BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_rate_window_live
+```
+
+The window live test uses conservative smoke-test thresholds, not a
+performance guarantee, and awaits Keysight qualification. No continuous
+traffic is added. Jitter requires packet-level measurements or a
+backend-provided standard metric not available in the v1.73.0 flow
+metric schema; it is deferred rather than derived from latency spread.
+
 
 ## Allure Reporting
 
@@ -784,7 +839,10 @@ The Allure report provides:
 - [x] Parameterized finite OTG flows, exact frame-loss budgets, active rate sample and selected Allure attachments (v0.9.0 development)
 - [x] Advanced Keysight finite flow, rate and loss live qualification (Ubuntu ARM64)
 - [x] Explicit OTG latency instrumentation and mock validation (v0.9.0 development)
-- [ ] Latency live qualification and sustained rate validation (v0.9.0)
+- [x] Latency live qualification (Ubuntu ARM64, cut-through)
+- [x] Bounded multi-sample rate window and Allure sample summary (v0.9.0 development)
+- [ ] Rate-window live qualification
+- [ ] Jitter and calibrated throughput benchmark (future scope)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
@@ -793,7 +851,7 @@ The Allure report provides:
 
 ## Project Status
 
-Development v0.9.0 adds advanced traffic validation. Initial rate/loss live qualification passed; latency qualification is pending.
+Development v0.9.0 adds advanced traffic validation. Rate/loss and cut-through latency live qualification passed; rate-window live qualification is pending.
 
 Release 0.8.0 adds the initial native OTG REST adaptor. Locked push CI
 [run #54](https://github.com/slieberth/rust-network-bdd/actions/runs/53015324326)

@@ -168,6 +168,50 @@ impl FlowSample {
     }
 }
 
+/// Summary across equally requested active samples, not a time-weighted
+/// average, a packet-level jitter estimate, or an RFC 2544 benchmark.
+#[derive(Clone, Debug, PartialEq)]
+pub struct RateStats {
+    pub minimum: f64,
+    pub average: f64,
+    pub maximum: f64,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct RateWindow {
+    samples: Vec<FlowSample>,
+}
+impl RateWindow {
+    pub fn samples(&self) -> &[FlowSample] { &self.samples }
+
+    fn stats(&self, get: impl Fn(&FlowSample) -> Option<f64>) -> Option<RateStats> {
+        let first = get(self.samples.first()?)?;
+        let mut stats = RateStats { minimum:first,average:first,maximum:first };
+        for (index, sample) in self.samples.iter().enumerate().skip(1) {
+            let value = get(sample)?;
+            stats.minimum = stats.minimum.min(value);
+            stats.maximum = stats.maximum.max(value);
+            // Incremental mean avoids summing large finite f64 values.
+            stats.average += (value - stats.average) / (index + 1) as f64;
+        }
+        Some(stats)
+    }
+    pub fn tx_pps(&self) -> Option<RateStats> { self.stats(|s| s.frames_tx_rate) }
+    pub fn rx_pps(&self) -> Option<RateStats> { self.stats(|s| s.frames_rx_rate) }
+    pub fn tx_bps(&self) -> Option<RateStats> { self.stats(|s| s.tx_rate_bps) }
+    pub fn rx_bps(&self) -> Option<RateStats> { self.stats(|s| s.rx_rate_bps) }
+}
+
+/// Require a genuinely advancing active stream; unchanged TX means the
+/// next sample is stale, and a stopped or reset flow cannot pass.
+fn valid_next_sample(previous: &FlowSample, next: &FlowSample) -> bool {
+    next.flow.name == previous.flow.name
+        && next.flow.transmit == TransmitState::Started
+        && next.flow.frames_tx > previous.flow.frames_tx
+        && next.flow.frames_rx >= previous.flow.frames_rx
+        && next.frames_tx_rate.is_some_and(|v| v > 0.0)
+        && next.frames_rx_rate.is_some()
+}
+
 #[derive(Deserialize)]
 struct SampleResponse { choice: Option<String>, flow_metrics: Vec<FlowSample> }
 
@@ -363,6 +407,35 @@ impl OtgAdaptor {
         }).await.map_err(|_| OtgError::Timeout)?
     }
 
+    /// Observe N active samples with at least the requested interval between
+    /// observations. Bounded count, interval and total deadline; do not retry
+    /// invalid/stale samples or silently skip a bad rate. The first active
+    /// sample may require a bounded warm-up via wait_for_active_sample.
+    pub async fn rate_window(&self, name: &str, count: u32, interval: Duration,
+        deadline: Duration) -> Result<RateWindow, OtgError> {
+        if !(2..=60).contains(&count)
+            || interval < Duration::from_millis(100) || interval > Duration::from_secs(5)
+            || deadline.is_zero() || deadline > Duration::from_secs(300)
+            || interval * (count - 1) >= deadline
+            || !self.pending_stop.iter().any(|n| n == name) {
+            return Err(OtgError::InvalidConfig);
+        }
+        tokio::time::timeout(deadline, async {
+            let first = self.wait_for_active_sample(name, deadline).await?;
+            let mut samples = Vec::with_capacity(count as usize);
+            samples.push(first);
+            for _ in 1..count {
+                tokio::time::sleep(interval).await;
+                let next = self.flow_sample(name).await?.ok_or(OtgError::NoMatchingMetric)?;
+                if !valid_next_sample(samples.last().ok_or(OtgError::InvalidResponse)?, &next) {
+                    return Err(OtgError::InvalidResponse);
+                }
+                samples.push(next);
+            }
+            Ok(RateWindow {samples})
+        }).await.map_err(|_| OtgError::Timeout)?
+    }
+
     /// OTG v1.73.0 does not list latency in the metric_names enum.
     /// An empty metric_names array asks for all standard flow metrics.
     /// Missing, empty or all-zero latency is unavailable, never a successful
@@ -553,6 +626,50 @@ mod tests {
         for _ in 0..3 { assert_eq!(otg.completed_latency("b2b").await, Ok(None)); }
         for _ in 0..5 { assert_eq!(otg.completed_latency("b2b").await, Err(OtgError::InvalidResponse)); }
         assert_eq!(otg.completed_latency("b2b").await, Err(OtgError::NoMatchingMetric));
+        server.finish().await;
+    }
+
+    #[test]
+    fn rate_window_stats_and_stale_or_reset_samples() {
+        let row = |tx,rx,pps,bps| FlowSample {flow:FlowMetric {name:"b2b".into(),transmit:TransmitState::Started,
+            frames_tx:tx,frames_rx:rx},bytes_tx:None,bytes_rx:None,
+            frames_tx_rate:Some(1000.0),frames_rx_rate:Some(pps),tx_rate_bps:Some(2000000.0),rx_rate_bps:bps};
+        let first = row(100,100,900.0,Some(1800000.0));
+        let next = row(200,199,1000.0,Some(2000000.0));
+        assert!(valid_next_sample(&first,&next));
+        assert!(!valid_next_sample(&first,&first));
+        assert!(!valid_next_sample(&first,&row(200,99,1000.0,None)));
+        assert!(!valid_next_sample(&first,&FlowSample {flow:FlowMetric {transmit:TransmitState::Stopped,
+            ..next.flow.clone()},..next.clone()}));
+        let window = RateWindow {samples:vec![first.clone(),next.clone(),row(300,299,950.0,None)]};
+        assert_eq!(window.rx_pps(),Some(RateStats {minimum:900.0,average:950.0,maximum:1000.0}));
+        assert_eq!(window.rx_bps(),None);
+        assert_eq!(window.samples().len(),3);
+    }
+
+    #[tokio::test]
+    async fn rate_window_rejects_stale_sample_and_bad_parameters() {
+        let start = |state: &str| json!({"choice":"traffic","traffic":{"choice":"flow_transmit",
+            "flow_transmit":{"flow_names":["b2b"],"state":state}}});
+        let query = json!({"choice":"flow","flow":{"flow_names":["b2b"],"metric_names":
+            ["transmit","frames_tx","frames_rx","bytes_tx","bytes_rx","frames_tx_rate","frames_rx_rate","tx_rate_bps","rx_rate_bps"]}});
+        let row = json!({"choice":"flow_metrics","flow_metrics":[{"name":"b2b","transmit":"started",
+            "frames_tx":100,"frames_rx":100,"frames_tx_rate":1000.0,"frames_rx_rate":1000.0}]});
+        let server = MockOtg::start(vec![
+            Exchange::post("/control/state",start("start"),200,json!({})),
+            Exchange::post("/monitor/metrics",query.clone(),200,row.clone()),
+            Exchange::post("/monitor/metrics",query,200,row),
+            Exchange::post("/control/state",start("stop"),200,json!({})),
+        ]).await;
+        let mut otg = adaptor(&server).await;
+        otg.start(&["b2b".into()]).await.unwrap();
+        assert_eq!(otg.rate_window("b2b",1,Duration::from_millis(100),Duration::from_secs(1)).await,
+            Err(OtgError::InvalidConfig));
+        assert_eq!(otg.rate_window("b2b",3,Duration::from_secs(1),Duration::from_secs(2)).await,
+            Err(OtgError::InvalidConfig));
+        assert_eq!(otg.rate_window("b2b",2,Duration::from_millis(100),Duration::from_secs(2)).await,
+            Err(OtgError::InvalidResponse));
+        otg.stop().await.unwrap();
         server.finish().await;
     }
 
