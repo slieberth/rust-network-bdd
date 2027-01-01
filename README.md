@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.8.0
+# Rust Network BDD — v0.9.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -16,7 +16,7 @@ interactive Allure reporting.
 - Modular adaptor architecture
 - LocalShell adaptor
 - Native HTTP/REST adaptor (reqwest, typed HTTP responses, named REST endpoints)
-- Native OTG adaptor (fixed-packet traffic, control state, port/flow counters)
+- Native OTG adaptor (parameterized finite traffic, control state, port/flow counters, active rate samples and exact loss thresholds)
 - Native SSH adaptor using `router-connect-rs` v1.0.0 (Linux and Zebra-RS; live-qualified on Ubuntu ARM64)
 - Scenario-scoped persistent SSH sessions with asynchronous cleanup
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
@@ -622,6 +622,193 @@ link, not a throughput or physical interface benchmark. The local OTG mock
 scenario also passed on ARM64 (1 feature, 1 scenario, 10 steps, 3 attachments).
 Other OTG vendors and protocol emulations have not been live-qualified.
 
+## Advanced Traffic Validation (v0.9.0)
+
+The first extension preserves the v0.8.0 minimal counter polling API and
+adds parameterized finite back-to-back flows, a separate active rate sample
+and exact unicast loss budgets. The dedicated OTG controller is still
+required; live OTG scenarios are serialized because each replaces its
+configuration.
+
+```gherkin
+Given an OTG adaptor for "otg"
+When I configure OTG back-to-back ports "localhost:5555" and "localhost:5556" with 10000 frames at 1000 pps and 256 bytes
+And I start OTG flow "b2b"
+And I sample active OTG flow "b2b" within 8 seconds
+Then OTG sampled RX rate should be at least 100 pps
+And OTG sampled RX rate should be at least 100000 bps
+When I wait for OTG flow "b2b" to finish 10000 frames within 30 seconds
+Then OTG flow should have transmitted 10000 frames and received 10000 frames
+And OTG flow loss should be at most 0 basis points
+When I stop OTG traffic
+```
+
+The existing two-port configuration step retains its default values.
+The new step accepts frame count, packets/s and fixed frame size (64–1518 bytes).
+Loss is computed for completed single-direction flows with one RX copy
+expected per TX frame: lost = TX - RX. Zero TX or RX > TX is invalid.
+Loss limits are integer basis points (1 = 0.01%, 25 = 0.25%); comparisons
+use exact u128 arithmetic, not rounded floating-point percentages.
+The mock specifically exercises 2000 TX / 1995 RX and a 25-basis-point limit.
+
+OTG v1.73.0 rate columns are current samples, not averages across the run:
+`frames_tx_rate` / `frames_rx_rate` in packets/s and `tx_rate_bps` /
+`rx_rate_bps` in bits/s. The sampler waits for a started flow, nonzero TX
+count/rate and a present RX rate, within a bounded deadline. Optional byte
+counters and rates remain absent if not returned; missing metrics cannot
+satisfy an assertion. The selected sample is **one observation**, not
+a sustained or RFC 2544 throughput benchmark. Rate limits in the live test
+are smoke-test thresholds, not performance guarantees. Allure attachments
+show selected numeric metrics and loss validation, never raw config or credentials.
+
+Offline tests:
+
+```bash
+cargo test --locked --lib
+cargo test --locked --test cucumber -- --tags @otg_advanced
+```
+
+Live opt-in, using the existing isolated and TLS-verified ARM64 lab and inventory:
+
+```bash
+BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_advanced_live
+```
+
+The old `@otg_live` scenario remains available unchanged.
+
+Maintainer-reported advanced test on Ubuntu ARM64, 2027-01-01, with the
+previously qualified Keysight KENG controller 1.73.0-12 and engine 1.8.0.921:
+
+| Observation | Result |
+| --- | --- |
+| Mock | 1 scenario / 10 steps passed; 3 attachments; 2000 TX / 1995 RX (0.25% loss) |
+| Configured live flow | 10,000 frames, 1000 pps, 256 bytes |
+| Active sample | 255 TX / 255 RX, 65,280 bytes each |
+| Active TX / RX rate | 999.191 / 999.223 pps |
+| Active TX / RX bitrate | 2,046,343.1 / 2,046,408.8 bps |
+| Completed flow | 10,000 TX / 10,000 RX, 0% loss |
+| Live Cucumber / attachments | 1 scenario / 10 steps passed; 3 attachments |
+
+Locked push CI [#61](https://github.com/slieberth/rust-network-bdd/actions/runs/53094030105)
+on `fa5794d` passed 52 library tests (one ignored Vault live test),
+11 features, 24 scenarios, 116 steps and 29 attachments.
+
+### Optional latency instrumentation
+
+The new explicit configuration step enables OTG `metrics.latency` in
+`cut_through` mode (first-bit to first-bit in the OTG model); configuration
+read-back must confirm enable and mode. Instrumentation may change the
+packet payload. Existing flows do not enable latency. Read latency only
+after the same completed flow is verified with nonzero received frames.
+An empty metric_names array requests all standard flow metrics because
+OTG v1.73.0 does not include latency in the metric_names filter enum.
+
+The typed result exposes `minimum_ns`, `average_ns` and `maximum_ns`.
+Missing, empty or all-zero results are treated as unavailable for this lab;
+partial, negative, unordered or duplicate metrics fail closed. Reported
+counters must match the completed flow. The bounds are user-selectable
+integer nanoseconds. A virtual AF_PACKET measurement is not a calibrated
+physical wire latency measurement. Min/max/avg alone cannot establish
+jitter; no jitter value is fabricated.
+
+```gherkin
+When I configure OTG back-to-back ports "localhost:5555" and "localhost:5556" with 2000 frames at 1000 pps and 256 bytes with latency enabled
+And I start OTG flow "b2b"
+And I wait for OTG flow "b2b" to finish 2000 frames within 30 seconds
+Then OTG flow should have transmitted 2000 frames and received 2000 frames
+When I read OTG latency for completed flow "b2b"
+Then OTG average latency should be at most 10000000 ns
+And OTG maximum latency should be at most 100000000 ns
+When I stop OTG traffic
+```
+
+```bash
+cargo test --locked --test cucumber -- --tags @otg_latency
+BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_latency_live
+```
+
+The latency scenario is a separate opt-in smoke test (10 ms average,
+100 ms maximum), not a performance guarantee.
+
+Maintainer-reported Keysight ARM64 latency qualification (2027-01-01):
+2,000 TX / 2,000 RX, 256 bytes, 1000 pps, zero loss, cut-through enabled
+and read back; 1 scenario / 9 steps passed; 2 formatted attachments.
+
+| Latency metric | Backend value |
+| --- | ---: |
+| Minimum | 0 ns |
+| Average | 506,287 ns |
+| Maximum | 7,481,580 ns |
+
+The zero minimum is reported by the backend, not evidence of physical
+zero latency. Locked push CI [#63](https://github.com/slieberth/rust-network-bdd/actions/runs/53095148422)
+on `0a675a3` passed 54 library tests (one ignored Vault live test),
+12 features, 25 scenarios, 126 steps and 31 attachments.
+
+### Bounded multi-sample rate window
+
+A separate opt-in scenario observes 5 active flow samples with at least
+500 ms between observations, and checks that every sampled RX rate
+exceeds the configured lower bounds. The measured samples are current
+backend rates, not continuously monitored rates or an RFC 2544 benchmark.
+
+```gherkin
+When I configure OTG back-to-back ports "localhost:5555" and "localhost:5556" with 10000 frames at 1000 pps and 256 bytes
+And I start OTG flow "b2b"
+And I collect 5 OTG rate samples for flow "b2b" every 500 ms within 8 seconds
+Then every OTG rate sample should have RX rate at least 800 pps
+And every OTG rate sample should have RX rate at least 1600000 bps
+When I wait for OTG flow "b2b" to finish 10000 frames within 30 seconds
+Then OTG flow should have transmitted 10000 frames and received 10000 frames
+And OTG flow loss should be at most 0 basis points
+When I stop OTG traffic
+```
+
+Window bounds: 2–60 samples, intervals of 100–5000 ms, total deadline up
+to 300 seconds (must exceed the nominal sample interval times count minus
+one). Warm-up is included in the deadline. The first active sample follows
+the existing warm-up rule. Subsequent samples require a started flow,
+strictly increasing TX count, nondecreasing RX count, positive TX rate
+and present RX pps. A stale/stopped/reset/ambiguous row fails rather than
+being silently discarded. Missing optional bitrate fields cannot satisfy
+a bitrate assertion. The report lists each sample and min/arithmetic
+mean/max per direction for pps and bps, when all samples contain the
+metric. No time-weighted average or continuous monitoring guarantee.
+
+```bash
+cargo test --locked --test cucumber -- --tags @otg_rate_window
+BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_rate_window_live
+```
+
+The window live test uses conservative smoke-test thresholds, not a
+performance guarantee. No continuous traffic is added.
+
+Maintainer-reported rate-window qualification (Ubuntu ARM64, 2027-01-01):
+10,000 frames at 1000 pps, 256 bytes, 5 active observations at intervals
+of at least 500 ms. All sample thresholds passed; completed flow 10,000
+TX / 10,000 RX, zero loss.
+
+| Metric | Minimum | Arithmetic mean | Maximum |
+| --- | ---: | ---: | ---: |
+| TX pps | 999.88367 | 1000.000086 | 1000.11646 |
+| RX pps | 999.45 | 1000.002978 | 1000.60486 |
+| TX bps | 2047761.8 | 2048000.18 | 2048238.5 |
+| RX bps | 2046873.6 | 2048006.1 | 2049238.8 |
+
+ARM64 mock: 1 scenario / 10 steps passed (6 formatted attachments).
+ARM64 live: 1 scenario / 10 steps passed (8 formatted attachments).
+Intermediate TX/RX counts differed by up to two frames but the completed
+flow was lossless. Locked push CI [#65](https://github.com/slieberth/rust-network-bdd/actions/runs/53095941735)
+at `bbb985c` passed 56 library tests (one ignored Vault live test),
+13 features, 26 scenarios, 136 steps and 37 formatted attachments.
+ Jitter requires packet-level measurements or a
+backend-provided standard metric not available in the v1.73.0 flow
+metric schema; it is deferred rather than derived from latency spread.
+
+
 ## Allure Reporting
 
 Generate the report:
@@ -668,7 +855,13 @@ The Allure report provides:
 - [x] Native HTTP/REST adaptor (v0.7.0)
 - [x] OTG REST adaptor / scripted back-to-back mock (v0.8.0)
 - [x] Keysight Ixia-c back-to-back live qualification (Ubuntu ARM64, verified HTTPS)
-- [ ] Extended traffic metrics, Gherkin validations and Allure (v0.9.0)
+- [x] Parameterized finite OTG flows, exact frame-loss budgets, active rate sample and selected Allure attachments (v0.9.0)
+- [x] Advanced Keysight finite flow, rate and loss live qualification (Ubuntu ARM64)
+- [x] Explicit OTG latency instrumentation and mock validation (v0.9.0)
+- [x] Latency live qualification (Ubuntu ARM64, cut-through)
+- [x] Bounded multi-sample rate window and Allure sample summary (v0.9.0)
+- [x] Rate-window live qualification (Ubuntu ARM64)
+- [ ] Jitter and calibrated throughput benchmark (future scope)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
@@ -676,6 +869,14 @@ The Allure report provides:
 - [x] GitHub Actions integration
 
 ## Project Status
+
+Release 0.9.0 adds advanced traffic validation: parameterized finite flows,
+exact frame-loss budgets, active rate samples and bounded multi-sample windows,
+explicit cut-through latency instrumentation, and extended Allure attachments.
+Rate/loss, latency and rate-window live tests passed on the maintainer's Ubuntu
+ARM64 Keysight lab; see the advanced traffic section for observed metrics and
+qualification limits. Jitter and calibrated throughput benchmarking remain
+future work.
 
 Release 0.8.0 adds the initial native OTG REST adaptor. Locked push CI
 [run #54](https://github.com/slieberth/rust-network-bdd/actions/runs/53015324326)
