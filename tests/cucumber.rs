@@ -19,6 +19,8 @@ mod reporting;
 
 #[derive(Debug, Default, World)]
 pub struct TestWorld {
+    variables: bdd_hello_world::variables::VariableStore,
+    resolve_runtime_variables: bool,
     name: String,
     greeting: String,
     local_shell: Option<LocalShellAdaptor>,
@@ -42,6 +44,16 @@ pub struct TestWorld {
     otg_mock: Option<steps::otg::mock::MockOtg>,
 }
 
+
+impl TestWorld {
+    fn resolve_runtime(&self, input: &str) -> Result<String, String> {
+        if self.resolve_runtime_variables {
+            self.variables.resolve(input).map_err(|error| error.to_string())
+        } else {
+            Ok(input.to_owned())
+        }
+    }
+}
 
 #[given(expr = "my name is {string}")]
 async fn set_name(

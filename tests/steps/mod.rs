@@ -9,3 +9,5 @@ pub mod inventory;
 pub mod rest;
 
 pub mod otg;
+
+pub mod variables;

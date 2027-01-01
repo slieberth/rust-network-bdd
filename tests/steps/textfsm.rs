@@ -71,5 +71,6 @@ async fn check_record_field(
         .get(&field)
         .expect("TextFSM field not found");
 
+    let expected = world.resolve_runtime(&expected).expect("Expected value resolution failed");
     assert_eq!(actual.as_string(), expected);
 } 

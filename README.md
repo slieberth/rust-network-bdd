@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.9.0
+# Rust Network BDD — v0.10.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -22,6 +22,7 @@ interactive Allure reporting.
 - Ansible-inspired YAML inventory and environment / HashiCorp Vault credential providers
 - Regular expression, TextFSM and JSONPath analyzers
 - Generic and data-table-driven validation
+- Scenario-local typed runtime variables and opt-in template resolution
 - Interactive Allure reporting
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
@@ -862,13 +863,77 @@ The Allure report provides:
 - [x] Bounded multi-sample rate window and Allure sample summary (v0.9.0)
 - [x] Rate-window live qualification (Ubuntu ARM64)
 - [ ] Jitter and calibrated throughput benchmark (future scope)
-- [ ] Runtime variable store and variable resolver
+- [x] Runtime variable store and variable resolver (v0.10.0; validation pending)
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
 - [ ] Web user interface
 - [x] GitHub Actions integration
 
+## Runtime Variable Store and Variable Resolver (v0.10.0)
+
+The runtime store lives inside each Cucumber World. It persists across adaptor
+changes within that scenario, but not across scenarios, retries or processes.
+The library module `variables` provides `VariableStore` (set/get/remove/resolve)
+without any new dependencies. Names are case-sensitive ASCII identifiers
+`[A-Za-z_][A-Za-z0-9_]*`. Values are JSON scalars (strings, numbers, booleans
+and null); arrays and objects are rejected. Integer counters retain their full
+64-bit precision. Assignments replace prior values. A missing variable,
+invalid name or unclosed placeholder is an error, never an empty substitution.
+
+`${name}` interpolation is single-pass; values containing placeholders are
+not expanded recursively. `${name}` yields literal `${name}`.
+`Given runtime variable resolution is enabled` opts the scenario into
+resolution for command text (local shell, one-shot/persistent SSH), REST
+request paths, stdout/stderr exact expected strings, REST JSONPath exact
+expected strings, TextFSM exact expected strings and the expected column of
+JSONPath/TextFSM validation tables. Other arguments (including credentials,
+inventory, regex capture patterns, JSONPath selectors, REST bodies/headers and
+OTG numeric parameters) are not interpolated. The standalone template
+assertion always resolves explicitly, independently of this opt-in.
+
+**Trust boundary:** interpolation is text replacement, not shell escaping,
+URL encoding or JSON encoding. Only interpolate trusted, non-sensitive data
+into executable commands or request paths; validate and encode untrusted
+data first. Existing command/output and validation attachments can expose
+resolved values. Runtime variables are not a credential store, and are not
+automatically populated from the environment or Vault. Store Debug output
+omits values. The existing reporting pipeline remains unchanged.
+
+~~~gherkin
+@runtime_variables
+Feature: Reuse discovered network values
+
+  Scenario: Capture and validate a BGP peer
+    Given runtime variable resolution is enabled
+    And a local shell adaptor
+    When I execute command "cat tests/data/bgp_summary.json"
+    And I parse stdout as JSON
+    And I save JSONPath "$.neighbors[0].peer" as runtime variable "peer"
+    And I save JSONPath "$.neighbors[0].asn" as runtime variable "asn"
+    Then runtime variable "asn" should equal JSON "65002"
+    And the JSONPath results should satisfy
+      | path                | operator | expected |
+      | $.neighbors[0].peer | equals   | ${peer}  |
+      | $.neighbors[0].asn  | equals   | ${asn}   |
+~~~
+
+Supported capture sources: trimmed stdout, exactly one regex match and
+specified capture group (0 is the full match), a scalar from exactly one
+JSONPath result in a parsed CLI or REST JSON document, TextFSM record field,
+and completed OTG flow counters (`frames_tx`, `frames_rx`, `lost_frames`).
+TextFSM and regex captures are strings; JSONPath captures preserve JSON type;
+OTG counters are unsigned integers. Use explicit typed JSON assertions to
+distinguish a numeric value from a string.
+
+~~~bash
+cargo test --locked --lib variables::
+cargo test --locked --test cucumber -- --tags @runtime_variables
+~~~
+
 ## Project Status
+
+Development for 0.10.0 adds runtime variable capture and opt-in resolution;
+release qualification is pending.
 
 Release 0.9.0 adds advanced traffic validation: parameterized finite flows,
 exact frame-loss budgets, active rate samples and bounded multi-sample windows,

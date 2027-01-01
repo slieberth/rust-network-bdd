@@ -49,7 +49,7 @@ async fn validate_textfsm_table(
 
             let field = &row[1];
             let operator = &row[2];
-            let expected = &row[3];
+            let expected = &world.resolve_runtime(&row[3])?;
 
             let record = records.get(index)
                 .ok_or_else(|| {
@@ -149,7 +149,7 @@ async fn validate_jsonpath_table(
 
             let expression = &row[0];
             let operator = &row[1];
-            let expected = &row[2];
+            let expected = &world.resolve_runtime(&row[2])?;
 
             let value = JsonPathAnalyzer::query_one(
                 document,

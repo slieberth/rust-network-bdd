@@ -27,6 +27,7 @@ async fn execute_command(
     world: &mut TestWorld,
     command: String,
 ) {
+    let command = world.resolve_runtime(&command).expect("Command variable resolution failed");
     world.shell_output = None;
     world.textfsm_records = None;
     world.json_document = None;
@@ -58,6 +59,7 @@ async fn check_stdout(
         .as_ref()
         .expect("No command output");
 
+    let expected = world.resolve_runtime(&expected).expect("Expected value resolution failed");
     assert_eq!(output.stdout.trim_end(), expected);
 }
 
@@ -70,6 +72,7 @@ async fn check_stderr(
         .as_ref()
         .expect("No command output");
 
+    let expected = world.resolve_runtime(&expected).expect("Expected value resolution failed");
     assert_eq!(output.stderr.trim_end(), expected);
 }
 
