@@ -102,6 +102,35 @@ async fn advanced_mock_connection(world: &mut TestWorld) {
     world.otg_mock = Some(server);
 }
 
+#[given("a latency mock OTG adaptor")]
+async fn latency_mock_connection(world: &mut TestWorld) {
+    no_existing_otg(world);
+    let mut config = BackToBack { tx_location:"localhost:5555".into(),rx_location:"localhost:5556".into(),
+        packets:2000,pps:1000,frame_size:256 }.config().unwrap();
+    config["flows"][0]["metrics"]["latency"] = json!({"enable":true,"mode":"cut_through"});
+    let control = |state: &str| json!({"choice":"traffic","traffic":{"choice":"flow_transmit",
+        "flow_transmit":{"flow_names":["b2b"],"state":state}}});
+    let flow_request = json!({"choice":"flow","flow":{"flow_names":["b2b"],
+        "metric_names":["transmit","frames_tx","frames_rx"]}});
+    let final_row = json!({"choice":"flow_metrics","flow_metrics":[
+        {"name":"b2b","transmit":"stopped","frames_tx":2000,"frames_rx":2000}]});
+    let server = MockOtg::start(vec![
+        Exchange::post("/config",config.clone(),200,json!({"warnings":[]})),
+        Exchange::get("/config",config),
+        Exchange::post("/control/state",control("start"),200,json!({})),
+        Exchange::post("/monitor/metrics",flow_request.clone(),200,final_row.clone()),
+        Exchange::post("/monitor/metrics",flow_request,200,final_row),
+        Exchange::post("/monitor/metrics",json!({"choice":"flow","flow":{"flow_names":["b2b"],"metric_names":[]}}),
+            200,json!({"choice":"flow_metrics","flow_metrics":[{"name":"b2b","transmit":"stopped",
+                "frames_tx":"2000","frames_rx":"2000","latency":{"minimum_ns":1000.0,"average_ns":2000.0,"maximum_ns":5000.0}}]})),
+        Exchange::post("/control/state",control("stop"),200,json!({})),
+    ]).await;
+    let endpoint = RestEndpoint { base_url:server.origin(),timeout_seconds:3,allow_http:true,
+        auth:RestAuthRef::None,ca_cert:None };
+    world.otg = Some(connect(&endpoint).await);
+    world.otg_mock = Some(server);
+}
+
 #[when("I read the OTG version")]
 async fn version(world: &mut TestWorld) {
     let version = world.otg.as_ref().expect("No OTG adaptor").version().await.expect("OTG version failed");
@@ -111,33 +140,47 @@ async fn version(world: &mut TestWorld) {
 
 #[when(expr = "I configure OTG back-to-back ports {string} and {string}")]
 async fn config(world: &mut TestWorld, tx: String, rx: String) {
-    configure(world, tx, rx, 1000, 1000, 128).await;
+    configure(world, tx, rx, 1000, 1000, 128, false).await;
 }
 
 #[when(expr = "I configure OTG back-to-back ports {string} and {string} with {int} frames at {int} pps and {int} bytes")]
 async fn configure_advanced(world: &mut TestWorld, tx: String, rx: String, frames: u32, pps: u64, size: u32) {
-    configure(world, tx, rx, frames, pps, size).await;
+    configure(world, tx, rx, frames, pps, size, false).await;
 }
 
-async fn configure(world: &mut TestWorld, tx: String, rx: String, frames: u32, pps: u64, size: u32) {
+#[when(expr = "I configure OTG back-to-back ports {string} and {string} with {int} frames at {int} pps and {int} bytes with latency enabled")]
+async fn configure_latency(world: &mut TestWorld, tx: String, rx: String, frames: u32, pps: u64, size: u32) {
+    configure(world, tx, rx, frames, pps, size, true).await;
+}
+
+async fn configure(world: &mut TestWorld, tx: String, rx: String, frames: u32, pps: u64, size: u32, latency: bool) {
     world.otg_metric = None;
     world.otg_sample = None;
+    world.otg_latency = None;
     world.otg_ports.clear();
-    let config = BackToBack { tx_location:tx, rx_location:rx, packets:frames, pps, frame_size:size }
-        .config().expect("Invalid back-to-back config");
+    let builder = BackToBack { tx_location:tx, rx_location:rx, packets:frames, pps, frame_size:size };
+    let config = if latency { builder.config_with_latency() } else { builder.config() }
+        .expect("Invalid back-to-back config");
     let otg = world.otg.as_ref().expect("No OTG adaptor");
     let warnings = otg.set_config(&config).await.expect("OTG config failed");
     let returned = otg.get_config().await.expect("OTG get config failed");
     let flows = returned["flows"].as_array().expect("OTG config lacks flows");
     assert!(flows.iter().any(|f| f.get("name").and_then(|n| n.as_str()) == Some("b2b")),
         "OTG config read-back lacks expected flow");
-    tracing::info!("OTG configured fixed {frames}-frame flow at {pps} pps, {size} bytes; warnings: {warnings}");
+    if latency {
+        let flow = flows.iter().find(|f| f.get("name").and_then(|n| n.as_str()) == Some("b2b"))
+            .expect("OTG config read-back lacks expected flow");
+        assert_eq!(flow["metrics"]["latency"]["enable"], json!(true), "Latency instrumentation not enabled");
+        assert_eq!(flow["metrics"]["latency"]["mode"], json!("cut_through"), "Latency mode not confirmed");
+    }
+    tracing::info!("OTG configured fixed {frames}-frame flow at {pps} pps, {size} bytes; latency={latency}; warnings: {warnings}");
 }
 
 #[when(expr = "I start OTG flow {string}")]
 async fn start(world: &mut TestWorld, flow: String) {
     world.otg_metric = None;
     world.otg_sample = None;
+    world.otg_latency = None;
     world.otg_ports.clear();
     let warnings = world.otg.as_mut().expect("No OTG adaptor").start(&[flow]).await.expect("OTG start failed");
     tracing::info!("OTG flow start accepted; warnings: {warnings}");
@@ -146,6 +189,7 @@ async fn start(world: &mut TestWorld, flow: String) {
 #[when(expr = "I wait for OTG flow {string} to finish {int} frames within {int} seconds")]
 async fn wait(world: &mut TestWorld, flow: String, frames: u64, seconds: u64) {
     world.otg_metric = None;
+    world.otg_latency = None;
     let metric = world.otg.as_ref().expect("No OTG adaptor")
         .wait_for_flow(&flow, frames, Duration::from_secs(seconds)).await.expect("OTG flow completion failed");
     tracing::info!("OTG FLOW METRICS: state={:?}, frames_tx={}, frames_rx={}",
@@ -196,6 +240,32 @@ async fn loss_limit(world: &mut TestWorld, maximum: u32) {
     tracing::info!("OTG LOSS: frames_tx={}, frames_rx={}, lost_frames={}, loss_percent={:.6}, limit_basis_points={maximum}",
         row.frames_tx, row.frames_rx, lost, lost as f64 / row.frames_tx as f64 * 100.0);
     assert!(row.loss_within_basis_points(maximum).expect("Invalid loss limit"), "OTG flow loss exceeds {maximum} basis points");
+}
+
+#[when(expr = "I read OTG latency for completed flow {string}")]
+async fn read_latency(world: &mut TestWorld, name: String) {
+    world.otg_latency = None;
+    let completed = world.otg_metric.as_ref().expect("No completed OTG flow metric");
+    assert_eq!(completed.name, name, "Latency flow does not match completed flow");
+    let sample = world.otg.as_ref().expect("No OTG adaptor").completed_latency(&name)
+        .await.expect("OTG latency query failed").expect("OTG latency unavailable (missing, empty or all-zero)");
+    assert_eq!(&sample.flow, completed, "Latency counters differ from completed sample");
+    tracing::info!("OTG LATENCY: minimum_ns={}, average_ns={}, maximum_ns={}",
+        sample.latency.minimum_ns, sample.latency.average_ns, sample.latency.maximum_ns);
+    world.otg_latency = Some(sample.latency);
+}
+
+#[then(expr = "OTG {word} latency should be at most {int} ns")]
+async fn latency_limit(world: &mut TestWorld, kind: String, maximum: u64) {
+    let metric = world.otg_latency.as_ref().expect("No OTG latency sample");
+    assert!(maximum <= (1u64 << 53), "Latency limit exceeds exact f64 integer range");
+    let value = match kind.as_str() {
+        "minimum" => metric.minimum_ns,
+        "average" => metric.average_ns,
+        "maximum" => metric.maximum_ns,
+        _ => panic!("Unknown latency field; use minimum, average or maximum"),
+    };
+    assert!(value <= maximum as f64, "OTG {kind} latency {value} ns exceeds {maximum} ns");
 }
 
 #[when(expr = "I read OTG port metrics for {string} and {string}")]

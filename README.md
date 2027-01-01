@@ -675,11 +675,65 @@ BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
   cargo test --locked --test cucumber -- --tags @otg_advanced_live
 ```
 
-The old `@otg_live` scenario remains available unchanged. Advanced rate
-sampling has not yet been live-qualified. Latency (explicit instrumentation
-and backend support), jitter (not a standard v1.73.0 flow-metric field),
-sustained rate sampling and richer structured Allure results remain follow-up
-work for v0.9.0. No continuous traffic is added.
+The old `@otg_live` scenario remains available unchanged.
+
+Maintainer-reported advanced test on Ubuntu ARM64, 2027-01-01, with the
+previously qualified Keysight KENG controller 1.73.0-12 and engine 1.8.0.921:
+
+| Observation | Result |
+| --- | --- |
+| Mock | 1 scenario / 10 steps passed; 3 attachments; 2000 TX / 1995 RX (0.25% loss) |
+| Configured live flow | 10,000 frames, 1000 pps, 256 bytes |
+| Active sample | 255 TX / 255 RX, 65,280 bytes each |
+| Active TX / RX rate | 999.191 / 999.223 pps |
+| Active TX / RX bitrate | 2,046,343.1 / 2,046,408.8 bps |
+| Completed flow | 10,000 TX / 10,000 RX, 0% loss |
+| Live Cucumber / attachments | 1 scenario / 10 steps passed; 3 attachments |
+
+Locked push CI [#61](https://github.com/slieberth/rust-network-bdd/actions/runs/53094030105)
+on `fa5794d` passed 52 library tests (one ignored Vault live test),
+11 features, 24 scenarios, 116 steps and 29 attachments.
+
+### Optional latency instrumentation
+
+The new explicit configuration step enables OTG `metrics.latency` in
+`cut_through` mode (first-bit to first-bit in the OTG model); configuration
+read-back must confirm enable and mode. Instrumentation may change the
+packet payload. Existing flows do not enable latency. Read latency only
+after the same completed flow is verified with nonzero received frames.
+An empty metric_names array requests all standard flow metrics because
+OTG v1.73.0 does not include latency in the metric_names filter enum.
+
+The typed result exposes `minimum_ns`, `average_ns` and `maximum_ns`.
+Missing, empty or all-zero results are treated as unavailable for this lab;
+partial, negative, unordered or duplicate metrics fail closed. Reported
+counters must match the completed flow. The bounds are user-selectable
+integer nanoseconds. A virtual AF_PACKET measurement is not a calibrated
+physical wire latency measurement. Min/max/avg alone cannot establish
+jitter; no jitter value is fabricated.
+
+```gherkin
+When I configure OTG back-to-back ports "localhost:5555" and "localhost:5556" with 2000 frames at 1000 pps and 256 bytes with latency enabled
+And I start OTG flow "b2b"
+And I wait for OTG flow "b2b" to finish 2000 frames within 30 seconds
+Then OTG flow should have transmitted 2000 frames and received 2000 frames
+When I read OTG latency for completed flow "b2b"
+Then OTG average latency should be at most 10000000 ns
+And OTG maximum latency should be at most 100000000 ns
+When I stop OTG traffic
+```
+
+```bash
+cargo test --locked --test cucumber -- --tags @otg_latency
+BDD_OTG_INVENTORY=inventory/otg.keng.local.yml BDD_OTG_LIVE=1 \
+  cargo test --locked --test cucumber -- --tags @otg_latency_live
+```
+
+The latency scenario is a separate opt-in smoke test (10 ms average,
+100 ms maximum), not a performance guarantee. Keysight latency support
+is pending live qualification. Sustained rate sampling, jitter where
+backend support can be established, and richer structured Allure results
+remain follow-up work for v0.9.0. No continuous traffic is added.
 
 ## Allure Reporting
 
@@ -728,7 +782,9 @@ The Allure report provides:
 - [x] OTG REST adaptor / scripted back-to-back mock (v0.8.0)
 - [x] Keysight Ixia-c back-to-back live qualification (Ubuntu ARM64, verified HTTPS)
 - [x] Parameterized finite OTG flows, exact frame-loss budgets, active rate sample and selected Allure attachments (v0.9.0 development)
-- [ ] Advanced Keysight live qualification, latency support and sustained rate validation (v0.9.0)
+- [x] Advanced Keysight finite flow, rate and loss live qualification (Ubuntu ARM64)
+- [x] Explicit OTG latency instrumentation and mock validation (v0.9.0 development)
+- [ ] Latency live qualification and sustained rate validation (v0.9.0)
 - [ ] Runtime variable store and variable resolver
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
@@ -737,7 +793,7 @@ The Allure report provides:
 
 ## Project Status
 
-Development v0.9.0 begins advanced traffic validation. CI and advanced live qualification pending.
+Development v0.9.0 adds advanced traffic validation. Initial rate/loss live qualification passed; latency qualification is pending.
 
 Release 0.8.0 adds the initial native OTG REST adaptor. Locked push CI
 [run #54](https://github.com/slieberth/rust-network-bdd/actions/runs/53015324326)

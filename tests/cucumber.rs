@@ -12,7 +12,7 @@ use bdd_hello_world::inventory::{Inventory, ResolvedHost};
 
 use bdd_hello_world::{adaptors::rest::{RestAdaptor, RestRequest, RestResponse}, inventory::RestInventory};
 
-use bdd_hello_world::adaptors::otg::{OtgAdaptor, FlowMetric, FlowSample, PortMetric};
+use bdd_hello_world::adaptors::otg::{OtgAdaptor, FlowMetric, FlowSample, LatencyMetrics, PortMetric};
 
 mod steps;
 mod reporting;
@@ -36,6 +36,7 @@ pub struct TestWorld {
     otg: Option<OtgAdaptor>,
     otg_metric: Option<FlowMetric>,
     otg_sample: Option<FlowSample>,
+    otg_latency: Option<LatencyMetrics>,
     otg_ports: Vec<PortMetric>,
     otg_mock: Option<steps::otg::mock::MockOtg>,
 }

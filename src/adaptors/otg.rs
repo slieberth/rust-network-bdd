@@ -80,6 +80,14 @@ impl BackToBack {
             }]
         }))
     }
+    /// Explicit opt-in; instrumentation may modify the packet payload.
+    /// Cut-through is the OTG first-bit to first-bit measurement mode.
+    pub fn config_with_latency(&self) -> Result<Value, OtgError> {
+        let mut config = self.config()?;
+        config["flows"][0]["metrics"]["latency"] = json!({"enable":true,"mode":"cut_through"});
+        Ok(config)
+    }
+
 }
 
 fn names_valid(names: &[String]) -> bool {
@@ -162,6 +170,50 @@ impl FlowSample {
 
 #[derive(Deserialize)]
 struct SampleResponse { choice: Option<String>, flow_metrics: Vec<FlowSample> }
+
+/// Backend-measured latency in nanoseconds (not a derived jitter estimate).
+#[derive(Clone, Debug, PartialEq)]
+pub struct LatencyMetrics {
+    pub minimum_ns: f64,
+    pub average_ns: f64,
+    pub maximum_ns: f64,
+}
+#[derive(Clone, Debug, PartialEq)]
+pub struct LatencySample {
+    pub flow: FlowMetric,
+    pub latency: LatencyMetrics,
+}
+
+#[derive(Deserialize)]
+struct LatencyWire {
+    minimum_ns: Option<f64>,
+    average_ns: Option<f64>,
+    maximum_ns: Option<f64>,
+}
+impl LatencyWire {
+    fn validated(self) -> Result<Option<LatencyMetrics>, OtgError> {
+        match (self.minimum_ns, self.average_ns, self.maximum_ns) {
+            (None,None,None) => Ok(None),
+            (Some(minimum),Some(average),Some(maximum))
+                if minimum.is_finite() && average.is_finite() && maximum.is_finite()
+                    && minimum >= 0.0 && minimum <= average && average <= maximum => {
+                // All-zero triples cannot establish instrumentation in this lab.
+                if maximum == 0.0 { return Ok(None); }
+                Ok(Some(LatencyMetrics {minimum_ns:minimum,average_ns:average,maximum_ns:maximum}))
+            }
+            _ => Err(OtgError::InvalidResponse),
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct LatencyRow {
+    #[serde(flatten)]
+    flow: FlowMetric,
+    latency: Option<LatencyWire>,
+}
+#[derive(Deserialize)]
+struct LatencyResponse { choice: Option<String>, flow_metrics: Vec<LatencyRow> }
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 pub struct PortMetric {
@@ -311,6 +363,28 @@ impl OtgAdaptor {
         }).await.map_err(|_| OtgError::Timeout)?
     }
 
+    /// OTG v1.73.0 does not list latency in the metric_names enum.
+    /// An empty metric_names array asks for all standard flow metrics.
+    /// Missing, empty or all-zero latency is unavailable, never a successful
+    /// zero-latency measurement. Only completed single-RX flows are supported.
+    pub async fn completed_latency(&self, name: &str) -> Result<Option<LatencySample>, OtgError> {
+        let names = [name.to_owned()];
+        if !names_valid(&names) { return Err(OtgError::InvalidNames); }
+        let request = json!({"choice":"flow","flow":{"flow_names":names,"metric_names":[]}});
+        let response = self.request("POST", "/monitor/metrics", Some(&request)).await?;
+        let parsed: LatencyResponse = serde_json::from_value(response).map_err(|_| OtgError::InvalidResponse)?;
+        if parsed.choice.as_deref().is_some_and(|c| c != "flow_metrics")
+            || parsed.flow_metrics.iter().any(|m| m.flow.name != name) {
+            return Err(OtgError::InvalidResponse);
+        }
+        if parsed.flow_metrics.len() != 1 { return Err(OtgError::NoMatchingMetric); }
+        let row = parsed.flow_metrics.into_iter().next().ok_or(OtgError::NoMatchingMetric)?;
+        row.flow.lost_frames()?;
+        if row.flow.frames_rx == 0 { return Err(OtgError::InvalidResponse); }
+        let Some(wire) = row.latency else { return Ok(None); };
+        Ok(wire.validated()?.map(|latency| LatencySample {flow:row.flow,latency}))
+    }
+
     pub async fn port_metrics(&self, names: &[String]) -> Result<Vec<PortMetric>, OtgError> {
         if !names_valid(names) { return Err(OtgError::InvalidNames); }
         let request = json!({"choice":"port","port":{"port_names":names,
@@ -431,6 +505,54 @@ mod tests {
         assert_eq!(sample.frames_tx_rate, Some(100.5));
         assert_eq!(otg.flow_sample("b2b").await, Err(OtgError::InvalidResponse));
         assert_eq!(otg.flow_sample("b2b").await, Err(OtgError::NoMatchingMetric));
+        server.finish().await;
+    }
+
+    #[test]
+    fn latency_config_is_explicit_and_opt_in() {
+        let b2b = BackToBack { tx_location:"localhost:5555".into(),rx_location:"localhost:5556".into(),
+            packets:2000,pps:1000,frame_size:256 };
+        assert!(b2b.config().unwrap()["flows"][0]["metrics"].get("latency").is_none());
+        assert_eq!(b2b.config_with_latency().unwrap()["flows"][0]["metrics"]["latency"],
+            json!({"enable":true,"mode":"cut_through"}));
+    }
+
+    #[tokio::test]
+    async fn completed_latency_validates_presence_order_and_identity() {
+        let query = json!({"choice":"flow","flow":{"flow_names":["b2b"],"metric_names":[]}});
+        let row = |latency: Value| json!({"name":"b2b","transmit":"stopped","frames_tx":"2000",
+            "frames_rx":2000,"latency":latency});
+        let wrap = |rows: Vec<Value>| json!({"choice":"flow_metrics","flow_metrics":rows});
+        let good = row(json!({"minimum_ns":1234.5,"average_ns":2000.0,"maximum_ns":5000.0}));
+        let empty = row(json!({}));
+        let zero = row(json!({"minimum_ns":0,"average_ns":0,"maximum_ns":0}));
+        let partial = row(json!({"average_ns":1}));
+        let inverted = row(json!({"minimum_ns":4,"average_ns":3,"maximum_ns":5}));
+        let negative = row(json!({"minimum_ns":-1,"average_ns":1,"maximum_ns":2}));
+        let mut active = good.clone();
+        active["transmit"] = json!("started");
+        let mut wrong = good.clone();
+        wrong["name"] = json!("other");
+        let mut absent = good.clone();
+        absent.as_object_mut().unwrap().remove("latency");
+        let server = MockOtg::start(vec![
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![good.clone()])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![empty])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![zero])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![absent])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![partial])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![inverted])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![negative])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![active])),
+            Exchange::post("/monitor/metrics",query.clone(),200,wrap(vec![wrong])),
+            Exchange::post("/monitor/metrics",query,200,wrap(vec![good.clone(),good])),
+        ]).await;
+        let otg = adaptor(&server).await;
+        let sample = otg.completed_latency("b2b").await.unwrap().unwrap();
+        assert_eq!(sample.latency, LatencyMetrics {minimum_ns:1234.5,average_ns:2000.0,maximum_ns:5000.0});
+        for _ in 0..3 { assert_eq!(otg.completed_latency("b2b").await, Ok(None)); }
+        for _ in 0..5 { assert_eq!(otg.completed_latency("b2b").await, Err(OtgError::InvalidResponse)); }
+        assert_eq!(otg.completed_latency("b2b").await, Err(OtgError::NoMatchingMetric));
         server.finish().await;
     }
 

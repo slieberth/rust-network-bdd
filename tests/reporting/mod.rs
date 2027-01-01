@@ -79,6 +79,9 @@ pub fn prepare_allure_attachments(
                                 } else if name.starts_with("I sample active OTG flow ") {
                                     Some("OTG Active Rate Sample")
 
+                                } else if name.starts_with("I read OTG latency for completed flow ") {
+                                    Some("OTG Latency Metrics")
+
                                 } else if name.starts_with("OTG flow loss should be at most ") {
                                     Some("OTG Frame Loss Validation")
 
