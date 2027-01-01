@@ -1,4 +1,4 @@
-@otg @otg_advanced
+@otg @otg_advanced @runtime_variables
 Feature: Advanced finite OTG traffic validation
 
   Scenario: Validate parameterized traffic, active rates and a nonzero loss budget
@@ -11,4 +11,10 @@ Feature: Advanced finite OTG traffic validation
     When I wait for OTG flow "b2b" to finish 2000 frames within 30 seconds
     Then OTG flow should have transmitted 2000 frames and received 1995 frames
     And OTG flow loss should be at most 25 basis points
+    When I save completed OTG flow frames_tx as runtime variable "tx"
+    And I save completed OTG flow frames_rx as runtime variable "rx"
+    And I save completed OTG flow lost_frames as runtime variable "lost"
+    Then runtime variable "tx" should equal JSON "2000"
+    And runtime variable "rx" should equal JSON "1995"
+    And runtime variable "lost" should equal JSON "5"
     When I stop OTG traffic

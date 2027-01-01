@@ -69,6 +69,8 @@ async fn mock_adaptor(world: &mut TestWorld, status: u16) {
             let length = header.lines().filter_map(|line| line.split_once(':'))
                 .find(|(k, _)| k.eq_ignore_ascii_case("content-length"))
                 .and_then(|(_, v)| v.trim().parse::<usize>().ok()).unwrap_or(0);
+            let path = header.lines().next().and_then(|line| line.split_whitespace().nth(1))
+                .unwrap_or("").to_owned();
             if length > 1024 * 1024 { return Ok(()); }
             while request.len() < header_end + length {
                 let mut buf = [0; 1024];
@@ -76,7 +78,7 @@ async fn mock_adaptor(world: &mut TestWorld, status: u16) {
                 if n == 0 { return Ok(()); }
                 request.extend_from_slice(&buf[..n]);
             }
-            let body = if length == 0 { r#"{"status":"running"}"#.to_owned() }
+            let body = if length == 0 { serde_json::json!({"status":"running", "path":path}).to_string() }
                 else { String::from_utf8_lossy(&request[header_end..header_end + length]).into_owned() };
             let response = format!("HTTP/1.1 {status} Mock\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
             socket.write_all(response.as_bytes()).await?;
@@ -112,6 +114,7 @@ async fn text_body(world: &mut TestWorld, body: String) {
 
 #[when(expr = "I send a {word} request to {string}")]
 async fn send_request(world: &mut TestWorld, method: String, path: String) {
+    let path = world.resolve_runtime(&path).expect("REST path variable resolution failed");
     world.rest_response = None;
     world.json_document = None;
     let mut request = world.rest_request.take().unwrap_or_else(|| RestRequest::new("", ""));
@@ -153,5 +156,6 @@ async fn check_value(world: &mut TestWorld, path: String, expected: String) {
     let document = JsonPathAnalyzer::parse(&response.body).expect("REST response is not valid JSON");
     let actual = JsonPathAnalyzer::query_one(&document, &path).expect("JSONPath did not return one value");
     let actual = match actual { serde_json::Value::String(value) => value, other => other.to_string() };
+    let expected = world.resolve_runtime(&expected).expect("Expected value resolution failed");
     assert!(actual == expected, "REST JSONPath value mismatch");
 }
