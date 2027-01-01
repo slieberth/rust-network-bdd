@@ -1,4 +1,4 @@
-# Rust Network BDD — v0.10.0
+# Rust Network BDD — v0.11.0
 
 [![CI](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/rust-network-bdd/actions/workflows/ci.yml)
 
@@ -23,6 +23,7 @@ interactive Allure reporting.
 - Regular expression, TextFSM and JSONPath analyzers
 - Generic and data-table-driven validation
 - Scenario-local typed runtime variables and opt-in template resolution
+- Allow-listed runtime function dispatcher and typed nested expressions
 - Interactive Allure reporting
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
@@ -864,6 +865,7 @@ The Allure report provides:
 - [x] Rate-window live qualification (Ubuntu ARM64)
 - [ ] Jitter and calibrated throughput benchmark (future scope)
 - [x] Runtime variable store and variable resolver (v0.10.0; offline ARM64 qualification)
+- [x] Runtime function dispatcher and expressions (v0.11.0; validation pending)
 - [ ] Vault automatic token renewal
 - [ ] Structured JSON result model
 - [ ] Web user interface
@@ -930,7 +932,76 @@ cargo test --locked --lib variables::
 cargo test --locked --test cucumber -- --tags @runtime_variables
 ~~~
 
+## Function Dispatcher and Runtime Expressions (v0.11.0)
+
+The `functions::FunctionDispatcher` library evaluates explicit, typed JSON
+expressions against the scenario-local `VariableStore`. Expressions do not
+enable implicit template interpolation or execute external code. Results
+are written to the named destination only after successful evaluation.
+An error (including invalid destination) leaves the store unchanged.
+
+Expression grammar:
+
+- Any JSON scalar is a literal; strings are not interpreted as templates.
+- `{"var":"name"}` reads a typed runtime variable.
+- `{"call":"function","args":[...]}` evaluates its argument expressions,
+  then calls an allow-listed function. Unknown keys and bare arrays are rejected.
+
+| Function | Arguments | Result |
+| --- | --- | --- |
+| `add`, `subtract`, `multiply`, `divide` | two JSON integers | checked integer (division truncates toward zero) |
+| `concat` | 1–32 strings | joined string |
+| `trim`, `upper`, `lower` | one string | Unicode string transform |
+| `to_integer` | one decimal integer string | checked integer |
+| `equals` | two scalars | JSON value equality, no type coercion |
+| `loss_basis_points_ceil` | TX and RX unsigned integers | integer basis points, rounded **up** |
+| `ipv4_in_subnet` | IPv4 address and IPv4 CIDR strings | boolean |
+
+Integer operations preserve the full range from i64::MIN to u64::MAX.
+Floating-point arithmetic is deliberately not included; non-integer numeric
+arguments to arithmetic fail. Loss requires TX > 0 and RX <= TX and uses
+exact u128 arithmetic; rounding upward means that a positive fractional
+basis point is not silently discarded. The OTG adaptor's exact loss-budget
+assertion remains the authority for comparing raw counters. IPv4 membership
+uses the prefix mask (host bits in the CIDR address are ignored), including
+/0 and /32. IPv6 and more network functions are follow-up work.
+
+The dispatcher has no access to the shell, filesystem, network, environment
+or credential providers. It rejects unknown functions, wrong arity, wrong
+types, integer overflow and division by zero. Expressions have at most 128
+nodes, a maximum depth of 16 (root at zero), 32 arguments per call and a
+64 KiB UTF-8 string limit. Resolved values remain subject to the existing
+runtime variable trust boundary when passed to commands or request paths.
+
+~~~gherkin
+@runtime_functions
+Feature: Calculate and reuse traffic loss
+
+  Scenario: Calculate missing frames from typed counters
+    Given runtime variable resolution is enabled
+    And runtime variable "tx" is JSON "2000"
+    And runtime variable "rx" is JSON "1995"
+    When I call runtime function "subtract" with JSON arguments '[{"var":"tx"},{"var":"rx"}]' into "lost"
+    Then runtime variable "lost" should equal JSON "5"
+    When I evaluate runtime expression '{"call":"multiply","args":[{"var":"lost"},2]}' into "double_loss"
+    Then runtime variable "double_loss" should equal JSON "10"
+    And runtime template "lost=${lost}" should resolve to "lost=5"
+~~~
+
+The explicit function step accepts a JSON array of argument expressions.
+The expression step accepts a full scalar, variable reference or nested
+function call. Neither requires template opt-in; enabling it is needed only
+for interpolation in the existing command and assertion steps.
+
+~~~bash
+cargo test --locked --lib functions::
+cargo test --locked --test cucumber -- --tags @runtime_functions
+~~~
+
 ## Project Status
+
+Development for 0.11.0 adds the allow-listed Function Dispatcher and typed
+runtime expressions. Release qualification is pending.
 
 Release 0.10.0 adds typed, scenario-local runtime variables, result extraction
 from stdout, regex, TextFSM, JSONPath and completed OTG counters, and opt-in
