@@ -189,6 +189,28 @@ dependencies = [
 ]
 
 [[package]]
+name = "banta-rs"
+version = "1.1.1"
+dependencies = [
+ "base64 0.22.1",
+ "cucumber",
+ "regex",
+ "reqwest",
+ "router-connect-rs",
+ "rustify",
+ "serde",
+ "serde_json",
+ "serde_json_path",
+ "serde_yaml_ng",
+ "textfsm-rust",
+ "tokio",
+ "tracing",
+ "url",
+ "vaultrs",
+ "zeroize",
+]
+
+[[package]]
 name = "base16ct"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -221,28 +243,6 @@ dependencies = [
  "blowfish",
  "pbkdf2",
  "sha2",
-]
-
-[[package]]
-name = "bdd-hello-world"
-version = "1.1.0"
-dependencies = [
- "base64 0.22.1",
- "cucumber",
- "regex",
- "reqwest",
- "router-connect-rs",
- "rustify",
- "serde",
- "serde_json",
- "serde_json_path",
- "serde_yaml_ng",
- "textfsm-rust",
- "tokio",
- "tracing",
- "url",
- "vaultrs",
- "zeroize",
 ]
 
 [[package]]

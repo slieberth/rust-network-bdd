@@ -1,5 +1,5 @@
 use crate::TestWorld;
-use bdd_hello_world::analyzers::jsonpath::JsonPathAnalyzer;
+use banta_rs::analyzers::jsonpath::JsonPathAnalyzer;
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
 
@@ -53,7 +53,7 @@ async fn save_textfsm(world: &mut TestWorld, index: usize, field: String, name: 
 
 #[when(expr = "I save completed OTG flow {word} as runtime variable {string}")]
 async fn save_otg(world: &mut TestWorld, field: String, name: String) {
-    use bdd_hello_world::adaptors::otg::TransmitState;
+    use banta_rs::adaptors::otg::TransmitState;
     let metric = world.otg_metric.as_ref().expect("No completed OTG flow metric");
     assert_eq!(metric.transmit, TransmitState::Stopped, "OTG flow must be completed");
     let value = match field.as_str() {
@@ -79,7 +79,7 @@ async fn check_json(world: &mut TestWorld, name: String, expected: String) {
 
 #[then(expr = "runtime variable {string} should be undefined")]
 async fn check_missing(world: &mut TestWorld, name: String) {
-    use bdd_hello_world::variables::VariableError;
+    use banta_rs::variables::VariableError;
     assert!(matches!(world.variables.get(&name), Err(VariableError::Missing(_))),
         "Runtime variable is not undefined");
 }

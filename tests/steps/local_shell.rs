@@ -1,7 +1,7 @@
 use cucumber::{given, when, then};
 
 use crate::TestWorld;
-use bdd_hello_world::adaptors::local_shell::LocalShellAdaptor;
+use banta_rs::adaptors::local_shell::LocalShellAdaptor;
 
 #[given("a local shell adaptor")]
 async fn create_adaptor(world: &mut TestWorld) {

@@ -1,25 +1,25 @@
 use cucumber::{given, when, then, World};
 
-use bdd_hello_world::adaptors::local_shell::{
+use banta_rs::adaptors::local_shell::{
     LocalShellAdaptor,
     ShellOutput,
 };
 
-use bdd_hello_world::analyzers::textfsm::TextFsmRecord;
-use bdd_hello_world::adaptors::ssh::{SshAdaptor, PersistentSshSession};
+use banta_rs::analyzers::textfsm::TextFsmRecord;
+use banta_rs::adaptors::ssh::{SshAdaptor, PersistentSshSession};
 
-use bdd_hello_world::inventory::{Inventory, ResolvedHost};
+use banta_rs::inventory::{Inventory, ResolvedHost};
 
-use bdd_hello_world::{adaptors::rest::{RestAdaptor, RestRequest, RestResponse}, inventory::RestInventory};
+use banta_rs::{adaptors::rest::{RestAdaptor, RestRequest, RestResponse}, inventory::RestInventory};
 
-use bdd_hello_world::adaptors::otg::{OtgAdaptor, FlowMetric, FlowSample, RateWindow, LatencyMetrics, PortMetric};
+use banta_rs::adaptors::otg::{OtgAdaptor, FlowMetric, FlowSample, RateWindow, LatencyMetrics, PortMetric};
 
 mod steps;
 mod reporting;
 
 #[derive(Debug, Default, World)]
 pub struct TestWorld {
-    variables: bdd_hello_world::variables::VariableStore,
+    variables: banta_rs::variables::VariableStore,
     resolve_runtime_variables: bool,
     name: String,
     greeting: String,

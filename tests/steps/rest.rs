@@ -1,5 +1,5 @@
 use crate::TestWorld;
-use bdd_hello_world::{
+use banta_rs::{
     adaptors::rest::{RestAdaptor, RestRequest},
     analyzers::jsonpath::JsonPathAnalyzer,
     credentials::{CredentialProvider, VaultrsBackend, VaultCredentialProvider},

@@ -1,4 +1,6 @@
 {
+  "name": "banta-rs",
+  "private": true,
   "devDependencies": {
     "allure": "^3.34.1"
   }
