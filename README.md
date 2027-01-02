@@ -101,6 +101,8 @@ that CLI rather than requiring a separate execution REST API or web frontend.
 - Inline CLI output attachments
 - Command, stdout, stderr and exit code capture
 - Custom feature suites, live endpoint opt-ins and isolated Allure result directories
+- Static feature lint (`BDD_LINT=1`) that checks every step without executing it
+- [AI-assisted test generation](#ai-assisted-test-generation) with a reviewable Claude Code skill
 
 ## Use Cases
 
@@ -1194,6 +1196,8 @@ network test results, including failed test runs.
 - [x] GitHub Actions integration
 - [x] v1.0.0 release hardening (locked CI and offline ARM64 qualification passed)
 - [x] Cisco IOS XE integration and CML live qualification (v1.1.0)
+- [x] Static feature lint and AI-assisted test generation (Claude Code skill)
+- [ ] Qualify AI-assisted generation with a local model
 
 ## Runtime Variable Store and Variable Resolver (v0.10.0)
 
@@ -1409,6 +1413,62 @@ The last command checks a custom directory and single file, serialization,
 intentional failures, empty selection, stale CLI state and all three live
 opt-in guards. These intentionally failing features are outside the default
 regression directory and use no external devices.
+
+## AI-assisted test generation
+
+An AI assistant can draft Gherkin features from a requirement. It works at
+authoring time only: the generated `.feature` file is reviewed and then executed
+by the same deterministic runner. Test runs and CI need no AI service or API key.
+
+```text
+Requirement -> AI drafts feature -> BDD_LINT=1 -> human review -> test run
+```
+
+### Generate a feature with Claude Code
+
+The skill in `.claude/skills/bdd-generate/SKILL.md` tells Claude Code to use the
+existing step definitions, to ask for missing expected values, and never to start
+live tests. [Claude Code](https://code.claude.com/docs/en/setup) requires a paid
+Claude plan or an API account. Start `claude` in the repository root and enter:
+
+```text
+/bdd-generate On R1, Ethernet0/0 must be up/up and the next hop 192.0.2.1 must answer ping with 100 percent success. Topic: mgmt_r1
+```
+
+The result is written to `lab-features/generated/`, which Git ignores. Other
+coding assistants can use the text of `SKILL.md` as a prompt.
+
+### Check a feature without executing it
+
+`BDD_LINT=1` parses the features and matches every step against the registered
+step definitions. It opens no connection and executes no command. Undefined or
+ambiguous steps and syntax errors return a nonzero exit status.
+
+```bash
+BDD_LINT=1 BDD_FEATURE_PATH=lab-features/generated \
+  cargo test --locked --test cucumber
+```
+
+The lint does not judge whether a command is safe or an expected value is correct.
+
+### Review before the first run
+
+- **Commands:** a generated feature can contain any command, and the local shell
+  adaptor runs it through `/bin/sh`. Read the feature first.
+- **Expected values:** they must come from the requirement, not from the current
+  device output or from the model.
+- **Confidential data:** prompts and the files the assistant reads are sent to the
+  AI provider. Remove confidential data, and keep device credentials out of the
+  shell that runs the assistant.
+
+Run the reviewed feature as described in
+[Run your own network tests](#run-your-own-network-tests-v100).
+[`examples/ai-generated`](examples/ai-generated) contains an offline example and
+an IOS BGP example. The IOS BGP example has been checked against simulated output only.
+
+On 2027-01-02 the maintainer ran a first feature generated with this skill against
+Cisco IOS XE in CML: 3 scenarios, 13 steps passed. Generation with a local model
+has not been tested yet.
 
 ## Project Status
 

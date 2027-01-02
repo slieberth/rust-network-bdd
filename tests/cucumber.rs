@@ -16,6 +16,7 @@ use network_bdd_rs::adaptors::otg::{OtgAdaptor, FlowMetric, FlowSample, RateWind
 
 mod steps;
 mod reporting;
+mod lint;
 
 #[derive(Debug, Default, World)]
 pub struct TestWorld {
@@ -115,6 +116,11 @@ async fn main() {
         (feature_path.is_dir() || (feature_path.is_file() &&
             feature_path.extension().is_some_and(|ext| ext == "feature"))),
         "BDD feature path must be an existing directory or .feature file");
+
+    // Static check only: no step is executed, no adaptor is opened.
+    if flag("BDD_LINT") {
+        std::process::exit(if lint::check(&feature_path) { 0 } else { 1 });
+    }
 
     let report_dir = env::var_os("BDD_ALLURE_RESULTS_DIR").map(PathBuf::from)
         .unwrap_or_else(|| PathBuf::from("allure-results"));
