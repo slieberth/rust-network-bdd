@@ -1,4 +1,4 @@
-name: BANTA-RS CI
+name: network-bdd-rs CI
 
 on:
   push:

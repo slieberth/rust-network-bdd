@@ -3,7 +3,7 @@ use std::fs;
 
 use crate::TestWorld;
 
-use banta_rs::analyzers::textfsm::TextFsmAnalyzer;
+use network_bdd_rs::analyzers::textfsm::TextFsmAnalyzer;
 
 
 #[when(expr = "I parse stdout using TextFSM template {string}")]

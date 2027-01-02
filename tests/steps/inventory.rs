@@ -1,5 +1,5 @@
 use crate::TestWorld;
-use banta_rs::inventory::{Inventory, Platform};
+use network_bdd_rs::inventory::{Inventory, Platform};
 use cucumber::{given, when, then};
 
 #[given(expr = "an inventory file {string}")]

@@ -2,7 +2,7 @@ use cucumber::{then, gherkin::Step};
 
 use crate::TestWorld;
 
-use banta_rs::analyzers::validation::ValidationAnalyzer;
+use network_bdd_rs::analyzers::validation::ValidationAnalyzer;
 
 
 #[then("the TextFSM results should satisfy")]
@@ -112,7 +112,7 @@ async fn validate_jsonpath_table(
     world: &mut TestWorld,
     step: &Step,
 ) {
-    use banta_rs::analyzers::jsonpath::JsonPathAnalyzer;
+    use network_bdd_rs::analyzers::jsonpath::JsonPathAnalyzer;
 
     let document = world
         .json_document

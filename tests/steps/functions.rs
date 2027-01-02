@@ -1,5 +1,5 @@
 use crate::TestWorld;
-use banta_rs::functions::FunctionDispatcher;
+use network_bdd_rs::functions::FunctionDispatcher;
 use cucumber::when;
 use serde_json::{Value, json};
 
