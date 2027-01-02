@@ -13,6 +13,9 @@ description: Generate Gherkin features and, if needed, Rust step definitions for
 3. Every scenario needs a Then step that can fail. Take expected values only from
    the requirement. If one is missing, ask; never invent it or copy it from the
    current device output.
+   This includes thresholds (such as an accepted ping success rate) and addresses
+   (such as a next hop). Do not derive a gateway from an interface address.
+   Ask before writing the feature, not in a list of assumptions afterwards.
 4. Prefer tables (`the TextFSM results should satisfy`, `the JSONPath results
    should satisfy`) over long regular expressions.
    Know the output format before matching it. Example: on Cisco IOS,
@@ -20,7 +23,8 @@ description: Generate Gherkin features and, if needed, Rust step definitions for
    `show ip bgp neighbors <ip>` for the session state.
 5. Reference hosts by inventory name. Never write addresses of real devices,
    credentials or tokens into a feature.
-6. Use read-only device commands (`show ...`). Never generate configuration,
+6. Use read-only device commands (`show ...`). A plain `ping` with default count
+   and size is allowed when the requirement is about reachability. Never generate configuration,
    reload, clear or debug commands, and no local shell commands beyond `echo` or
    `cat` of test data, unless the user explicitly asks.
 7. Check without executing:
