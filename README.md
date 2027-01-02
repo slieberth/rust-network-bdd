@@ -1,17 +1,13 @@
-# BANTA-RS — v1.1.1
+# network-bdd-rs — v1.1.1
 
-[![CI](https://github.com/slieberth/banta-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/banta-rs/actions/workflows/ci.yml)
+[![CI](https://github.com/slieberth/network-bdd-rs/actions/workflows/ci.yml/badge.svg)](https://github.com/slieberth/network-bdd-rs/actions/workflows/ci.yml)
 
-**BANTA-RS — Behavior-driven Automated Network Testing & Assurance**
+**Behavior-driven network test automation in Rust**
 
 A Rust-based Behavior-Driven Development (BDD) framework
 for network test automation. Formerly known as `rust-network-bdd`.
 Existing `BDD_*` environment variables, inventory formats and Vault configuration
 remain compatible; no credential migration is required.
-
-> BANTA-RS is an independent, vendor-neutral open-source project. It is not
-> affiliated with Arista Networks or its ANTA (Arista Network Test Automation)
-> framework.
 
 The project combines Gherkin-based test specifications
 with modular network adaptors, output analyzers and
@@ -19,7 +15,7 @@ interactive Allure reporting.
 
 ## Use case and architecture
 
-BANTA-RS is designed for multivendor network testing, with a focus on
+network-bdd-rs is designed for multivendor network testing, with a focus on
 real network hardware and end-to-end service validation. Test engineers and
 CI/CD pipelines execute Gherkin feature files against an authorized physical
 or virtual lab. YAML inventories select the devices, API endpoints and
@@ -280,7 +276,7 @@ require separate qualification.
 
 ## Quick Start
 
-Install and run BANTA-RS on a Linux test workstation or server.
+Install and run network-bdd-rs on a Linux test workstation or server.
 The following steps use Ubuntu 24.04 LTS and Bash. The first test run is
 offline with respect to network devices: no CML instance, traffic generator,
 SSH credentials or Vault server is required. Internet access is needed to
@@ -330,8 +326,8 @@ environment script or open a fresh Bash login session.
 ### 4. Clone and build the framework
 
 ```bash
-git clone https://github.com/slieberth/banta-rs.git
-cd banta-rs
+git clone https://github.com/slieberth/network-bdd-rs.git
+cd network-bdd-rs
 npm ci
 cargo build --locked
 ```
@@ -463,7 +459,7 @@ The inventory module parses and validates an Ansible-inspired YAML subset
 without opening network connections or accessing credentials.
 
 ```rust
-use banta_rs::inventory::Inventory;
+use network_bdd_rs::inventory::Inventory;
 
 let inventory = Inventory::from_file("inventory/lab.example.yml")?;
 let host = inventory.resolve("zebra-rs")?;
@@ -990,7 +986,7 @@ previously qualified Keysight KENG controller 1.73.0-12 and engine 1.8.0.921:
 | Completed flow | 10,000 TX / 10,000 RX, 0% loss |
 | Live Cucumber / attachments | 1 scenario / 10 steps passed; 3 attachments |
 
-Locked push CI [#61](https://github.com/slieberth/banta-rs/actions/runs/53094030105)
+Locked push CI [#61](https://github.com/slieberth/network-bdd-rs/actions/runs/53094030105)
 on `fa5794d` passed 52 library tests (one ignored Vault live test),
 11 features, 24 scenarios, 116 steps and 29 attachments.
 
@@ -1043,7 +1039,7 @@ and read back; 1 scenario / 9 steps passed; 2 formatted attachments.
 | Maximum | 7,481,580 ns |
 
 The zero minimum is reported by the backend, not evidence of physical
-zero latency. Locked push CI [#63](https://github.com/slieberth/banta-rs/actions/runs/53095148422)
+zero latency. Locked push CI [#63](https://github.com/slieberth/network-bdd-rs/actions/runs/53095148422)
 on `0a675a3` passed 54 library tests (one ignored Vault live test),
 12 features, 25 scenarios, 126 steps and 31 attachments.
 
@@ -1101,7 +1097,7 @@ TX / 10,000 RX, zero loss.
 ARM64 mock: 1 scenario / 10 steps passed (6 formatted attachments).
 ARM64 live: 1 scenario / 10 steps passed (8 formatted attachments).
 Intermediate TX/RX counts differed by up to two frames but the completed
-flow was lossless. Locked push CI [#65](https://github.com/slieberth/banta-rs/actions/runs/53095941735)
+flow was lossless. Locked push CI [#65](https://github.com/slieberth/network-bdd-rs/actions/runs/53095941735)
 at `bbb985c` passed 56 library tests (one ignored Vault live test),
 13 features, 26 scenarios, 136 steps and 37 formatted attachments.
  Jitter requires packet-level measurements or a
@@ -1428,7 +1424,7 @@ used CML 2.11, Cisco IOL IOS XE 26.02.1 and Ubuntu 24.04.5 LTS x86_64.
 | CLI attachments | 2 positive test attachments |
 | Invalid IOS command | Expected failure, exit status 1; after-hook closed 1 SSH session |
 | Allure HTML report | Both positive scenarios visible, 100% passed |
-| Implementation CI | [Run #99](https://github.com/slieberth/banta-rs/actions/runs/53164324574), passed on `6fd4a70` |
+| Implementation CI | [Run #99](https://github.com/slieberth/network-bdd-rs/actions/runs/53164324574), passed on `6fd4a70` |
 
 See the [v1.1.0 release notes](docs/releases/v1.1.0.md) for scope and
 reproduction instructions. No qualification is claimed for physical Catalyst
@@ -1443,8 +1439,8 @@ existing Cucumber JSON and Allure reporting, isolated result directories,
 explicit live endpoint opt-ins, serialized custom/live scenarios and
 strict failure handling.
 
-Locked GitHub Actions [push #89](https://github.com/slieberth/banta-rs/actions/runs/53131381996)
-and [pull request #90](https://github.com/slieberth/banta-rs/actions/runs/53131386496)
+Locked GitHub Actions [push #89](https://github.com/slieberth/network-bdd-rs/actions/runs/53131381996)
+and [pull request #90](https://github.com/slieberth/network-bdd-rs/actions/runs/53131386496)
 passed on `08ccc8d`. Maintainer-reported Ubuntu ARM64 offline qualification
 on 2027-01-01:
 
@@ -1466,8 +1462,8 @@ transformation, IPv4 prefix checks and conservative integer traffic loss
 basis points. Domain-specific BDD step definitions remain the preferred
 interface; expressions are optional.
 
-Locked GitHub Actions [push #79](https://github.com/slieberth/banta-rs/actions/runs/53101032519)
-and [pull request #80](https://github.com/slieberth/banta-rs/actions/runs/53101052828)
+Locked GitHub Actions [push #79](https://github.com/slieberth/network-bdd-rs/actions/runs/53101032519)
+and [pull request #80](https://github.com/slieberth/network-bdd-rs/actions/runs/53101052828)
 passed on implementation commit `bd9f9b5`. Maintainer-reported Ubuntu ARM64
 offline qualification on 2027-01-01:
 
@@ -1486,8 +1482,8 @@ Release 0.10.0 adds typed, scenario-local runtime variables, result extraction
 from stdout, regex, TextFSM, JSONPath and completed OTG counters, and opt-in
 resolution for command text, REST paths and supported validation expectations.
 
-Locked GitHub Actions [push #72](https://github.com/slieberth/banta-rs/actions/runs/53098799771)
-and [pull request #73](https://github.com/slieberth/banta-rs/actions/runs/53098817598)
+Locked GitHub Actions [push #72](https://github.com/slieberth/network-bdd-rs/actions/runs/53098799771)
+and [pull request #73](https://github.com/slieberth/network-bdd-rs/actions/runs/53098817598)
 passed on implementation commit `897fc4b`. Maintainer-reported Ubuntu ARM64
 offline qualification on 2027-01-01:
 
@@ -1512,7 +1508,7 @@ qualification limits. Jitter and calibrated throughput benchmarking remain
 future work.
 
 Release 0.8.0 adds the initial native OTG REST adaptor. Locked push CI
-[run #54](https://github.com/slieberth/banta-rs/actions/runs/53015324326)
+[run #54](https://github.com/slieberth/network-bdd-rs/actions/runs/53015324326)
 at `391fb93` passed 50 library tests (one explicitly ignored live Vault
 test), 10 offline features, 23 scenarios (106 steps), and produced 26
 formatted Allure attachments. The maintainer's ARM64 Keysight live qualification
@@ -1521,7 +1517,7 @@ see the OTG lab section for the measured counters and test scope.
 
 Release 0.7.0 introduces the native HTTP/REST adaptor, separate endpoint
 inventory, typed HTTP responses, authentication, and REST Gherkin steps.
-Locked CI [run #47](https://github.com/slieberth/banta-rs/actions/runs/52973500923)
+Locked CI [run #47](https://github.com/slieberth/network-bdd-rs/actions/runs/52973500923)
 at `e2a1e70` passed 46 library tests (one explicitly ignored live Vault
 test), 9 offline features, 22 scenarios (96 steps), and produced
 23 formatted Allure attachments.

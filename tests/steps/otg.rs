@@ -1,5 +1,5 @@
 use crate::TestWorld;
-use banta_rs::{
+use network_bdd_rs::{
     adaptors::{otg::{BackToBack, OtgAdaptor, TransmitState}, rest::RestAdaptor},
     credentials::{CredentialProvider, VaultrsBackend, VaultCredentialProvider},
     inventory::{RestAuthRef, RestEndpoint, RestInventory},

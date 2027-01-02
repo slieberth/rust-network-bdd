@@ -2,7 +2,7 @@ use cucumber::then;
 
 use crate::TestWorld;
 
-use banta_rs::analyzers::regex::RegexAnalyzer;
+use network_bdd_rs::analyzers::regex::RegexAnalyzer;
 
 
 #[then(expr = "stdout should match {string}")]

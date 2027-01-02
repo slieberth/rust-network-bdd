@@ -1,10 +1,10 @@
 [package]
-name = "banta-rs"
+name = "network-bdd-rs"
 version = "1.1.1"
 edition = "2024"
-description = "Behavior-driven Automated Network Testing & Assurance (BANTA-RS)"
+description = "Behavior-driven network test automation in Rust"
 license = "MIT"
-repository = "https://github.com/slieberth/banta-rs"
+repository = "https://github.com/slieberth/network-bdd-rs"
 readme = "README.md"
 keywords = ["network", "testing", "bdd", "gherkin", "automation"]
 categories = ["development-tools::testing", "network-programming"]

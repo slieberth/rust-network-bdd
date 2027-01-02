@@ -1,5 +1,5 @@
 {
-  "name": "banta-rs",
+  "name": "network-bdd-rs",
   "private": true,
   "devDependencies": {
     "allure": "^3.34.1"

@@ -1,7 +1,7 @@
 use cucumber::{given, when, then};
 use crate::TestWorld;
-use banta_rs::adaptors::ssh::{PersistentSshSession, SshAdaptor, SshProfile};
-use banta_rs::{credentials::{CredentialProviders, EnvironmentCredentialProvider, VaultCredentialProvider, VaultrsBackend}, inventory::{CredentialRef, Inventory}};
+use network_bdd_rs::adaptors::ssh::{PersistentSshSession, SshAdaptor, SshProfile};
+use network_bdd_rs::{credentials::{CredentialProviders, EnvironmentCredentialProvider, VaultCredentialProvider, VaultrsBackend}, inventory::{CredentialRef, Inventory}};
 
 pub(super) fn ensure_no_open_session(world: &TestWorld) {
     assert!(
@@ -30,7 +30,7 @@ pub(super) async fn configured_adaptor(world: &TestWorld, name: &str) -> std::io
             Some(VaultCredentialProvider::new(VaultrsBackend::from_env().map_err(std::io::Error::other)?))
         } else { None };
         let providers = CredentialProviders::new(&environment,
-            vault.as_ref().map(|p| p as &dyn banta_rs::credentials::CredentialProvider));
+            vault.as_ref().map(|p| p as &dyn network_bdd_rs::credentials::CredentialProvider));
         SshAdaptor::from_inventory(host, &providers).await
     } else {
         SshAdaptor::from_env(SshProfile::parse(name)?)

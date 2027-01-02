@@ -4,7 +4,7 @@ use std::fs;
 
 use textfsm_rust::{ListItem, Value as TextFsmValue};
 
-use banta_rs::analyzers::textfsm::TextFsmRecord;
+use network_bdd_rs::analyzers::textfsm::TextFsmRecord;
 
 
 pub fn textfsm_records_to_json(
