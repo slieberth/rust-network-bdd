@@ -1,10 +1,10 @@
 [package]
-name = "bdd-hello-world"
-version = "1.1.0"
+name = "banta-rs"
+version = "1.1.1"
 edition = "2024"
-description = "Rust-based BDD framework for network test automation"
+description = "Behavior-driven Automated Network Testing & Assurance (BANTA-RS)"
 license = "MIT"
-repository = "https://github.com/slieberth/rust-network-bdd"
+repository = "https://github.com/slieberth/banta-rs"
 readme = "README.md"
 
 [dependencies]

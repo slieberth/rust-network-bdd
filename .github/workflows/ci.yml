@@ -1,4 +1,4 @@
-name: Rust Network BDD CI
+name: BANTA-RS CI
 
 on:
   push:

@@ -2,7 +2,7 @@ use cucumber::{when, then};
 
 use crate::TestWorld;
 
-use bdd_hello_world::analyzers::jsonpath::JsonPathAnalyzer;
+use banta_rs::analyzers::jsonpath::JsonPathAnalyzer;
 
 
 #[when("I parse stdout as JSON")]
