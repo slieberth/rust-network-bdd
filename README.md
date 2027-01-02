@@ -9,6 +9,10 @@ for network test automation. Formerly known as `rust-network-bdd`.
 Existing `BDD_*` environment variables, inventory formats and Vault configuration
 remain compatible; no credential migration is required.
 
+> BANTA-RS is an independent, vendor-neutral open-source project. It is not
+> affiliated with Arista Networks or its ANTA (Arista Network Test Automation)
+> framework.
+
 The project combines Gherkin-based test specifications
 with modular network adaptors, output analyzers and
 interactive Allure reporting.

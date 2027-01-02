@@ -6,9 +6,12 @@ description = "Behavior-driven Automated Network Testing & Assurance (BANTA-RS)"
 license = "MIT"
 repository = "https://github.com/slieberth/banta-rs"
 readme = "README.md"
+keywords = ["network", "testing", "bdd", "gherkin", "automation"]
+categories = ["development-tools::testing", "network-programming"]
 
 [dependencies]
-router-connect-rs = { git = "https://github.com/slieberth/router-connect-rs", tag = "v1.1.0" }
+# crates.io uses `version`; Git checkouts build the pinned tag.
+router-connect-rs = { version = "1.1.0", git = "https://github.com/slieberth/router-connect-rs", tag = "v1.1.0" }
 regex = "1.13.2"
 tokio = { version = "1.55.1", features = ["process", "sync", "time"] }
 textfsm-rust = "0.3.1"
