@@ -21,12 +21,14 @@ description: Generate Gherkin features and, if needed, Rust step definitions for
    Know the output format before matching it. Example: on Cisco IOS,
    `show ip bgp summary` prints a prefix count instead of `Established`; use
    `show ip bgp neighbors <ip>` for the session state.
-5. Reference hosts by inventory name. Never write addresses of real devices,
-   credentials or tokens into a feature.
+5. Connect to hosts by inventory name only. Never write credentials or tokens into
+   a feature. Addresses the user gives as expected values (next hop, BGP neighbor)
+   belong in the feature; `lab-features/` is ignored by Git. Replace them with
+   documentation addresses (192.0.2.0/24) before a feature moves to a tracked folder.
 6. Use read-only device commands (`show ...`). A plain `ping` with default count
-   and size is allowed when the requirement is about reachability. Never generate configuration,
-   reload, clear or debug commands, and no local shell commands beyond `echo` or
-   `cat` of test data, unless the user explicitly asks.
+   and size is allowed when the requirement is about reachability. Never generate
+   configuration, reload, clear or debug commands, and no local shell commands
+   beyond `echo` or `cat` of test data, unless the user explicitly asks.
 7. Check without executing:
    `BDD_LINT=1 BDD_FEATURE_PATH=lab-features/generated cargo test --locked --test cucumber`
    Fix UNDEFINED, AMBIGUOUS and PARSE errors, at most three rounds.
